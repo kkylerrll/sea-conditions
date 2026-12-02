@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-12-02　CLAUDE.md 寫的 CI 檔名在 main 上不存在
+
+- 症狀：在 `creature-realism` 上把 CLAUDE.md 改成「CI 在 `ci.yml`」，併入 main 後才發現 main 已由 #8 換成 `ci-frontend.yml`／`ci-backend.yml`；併入後本機 tsc 也因 main 新增的 vitest 沒裝而失敗。
+- 根因：分支落後 main 好幾個 PR，文件照分支當下的檔案寫；併入 main 後沒重裝套件。
+- 修法：改成實際檔名；併入 main 後 `pnpm install` 再跑 `tools/check.sh --build`。
+- 避免：在長壽分支上改文件提到的檔名／指令前，先 `git log HEAD..origin/main` 看 main 動了什麼；併入 main 後一律先裝套件再檢查。
+
 ## 2026-11-19　回報的每日／重複限制可用偽造 X-Forwarded-For 繞過
 
 - 症狀：同一個人每次換 `X-Forwarded-For` 就能無限送同地區同日同活動的回報，重複（409）與每日 5 則（429）限制形同虛設。
