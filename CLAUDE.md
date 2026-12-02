@@ -8,7 +8,7 @@
 - 後端：`cd backend && source .venv/bin/activate && python -m app.seed && uvicorn app.main:app --reload`。
   本機 Python 是 3.9：SQLAlchemy／Pydantic 的註解保留 `Optional[...]`。
 - 改完程式就跑 `tools/check.sh`（前端 tsc + 後端語法與 import，只印失敗的部分）；`--front`／`--back` 只跑一邊，
-  要跟 CI 一樣連 build 都跑就加 `--build`。不要自己逐一跑 tsc／build 再讀整段輸出。CI 在 `.github/workflows/ci.yml`。
+  要跟 CI 一樣連 build 都跑就加 `--build`。不要自己逐一跑 tsc／build 再讀整段輸出。CI 在 `.github/workflows/ci-frontend.yml`、`ci-backend.yml`。
 - 首頁 3D 截圖驗收：一般深度截圖用 `/verify-visual --probe`；`tools/dive-shots/` 只放專案專用的（`flashpair.mjs`、`closeup.mjs` 需要 dev 模式的 `window.__diveProbe`）。
 
 ## 部署
