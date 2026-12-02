@@ -68,8 +68,8 @@ export default function HomePage() {
           </Chapter>
 
           <Chapter at={3}>
-            <h2 className="chapter-title">逐時預報，每 3 小時更新</h2>
-            <p className="chapter-body">早上就看得到下午的浪和風，出發前再看一次最新版。</p>
+            <h2 className="chapter-title">逐時預報，每天自動更新多次</h2>
+            <p className="chapter-body">早上就看得到下午的浪和風。每頁都標出資料更新時間，出發前看一眼。</p>
             <div className="chapter-figure">
               <UpdateRhythmInfo />
             </div>

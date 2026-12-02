@@ -40,7 +40,8 @@ export function freshness(iso: string | null | undefined): { time: string; stale
     new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(d) === todayInTaipei();
   return {
     time: sameDay ? hhmm : `${fmt({ month: "numeric", day: "numeric" })} ${hhmm}`,
-    stale: Date.now() - d.getTime() > 6 * 3600 * 1000,
+    // 排程實測間隔中位數約 9 小時、常見 6～11 小時；超過 12 小時才算偏舊
+    stale: Date.now() - d.getTime() > 12 * 3600 * 1000,
   };
 }
 
