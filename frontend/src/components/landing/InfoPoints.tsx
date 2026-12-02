@@ -98,53 +98,47 @@ export function DiveSurfContrastInfo() {
   );
 }
 
-// 24 小時錶面；台灣時間 02、05、08…23 點各更新一次（每 3 小時，共 8 次）
+// 24 小時錶面＋一根指針，指針尖端的脈動點代表「最近一次更新」。
+// 不畫固定的更新刻度：GitHub 排程實際間隔不固定（實測中位數約 9 小時），不能暗示準點。
 const CLOCK_TICKS = Array.from({ length: 24 }, (_, i) => i);
-const UPDATE_TICKS = CLOCK_TICKS.filter((h) => (h - 2) % 3 === 0);
+const HAND_HOUR = 10; // 裝飾用的指針位置（上午 10 點），不代表實際更新時間
 
 export function UpdateRhythmInfo() {
+  const ha = (HAND_HOUR / 24) * Math.PI * 2 - Math.PI / 2;
+  const hx = 50 + Math.cos(ha) * 30;
+  const hy = 50 + Math.sin(ha) * 30;
   return (
     <div data-reveal className={CARD}>
       <svg viewBox="0 0 100 100" className="mx-auto h-20 w-20 sm:h-24 sm:w-24" aria-hidden="true">
         <circle cx="50" cy="50" r="44" fill="none" stroke="#7dd3fc" strokeOpacity="0.35" strokeWidth="2" />
         {CLOCK_TICKS.map((h) => {
-          const isUpdate = UPDATE_TICKS.includes(h);
+          const major = h % 6 === 0;
           const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
-          const r1 = isUpdate ? 34 : 38;
-          const x1 = 50 + Math.cos(a) * r1;
-          const y1 = 50 + Math.sin(a) * r1;
-          const x2 = 50 + Math.cos(a) * 44;
-          const y2 = 50 + Math.sin(a) * 44;
+          const r1 = major ? 36 : 39;
           return (
             <line
               key={h}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
-              stroke={isUpdate ? "#7dd3fc" : "#7dd3fc"}
-              strokeOpacity={isUpdate ? 0.95 : 0.3}
-              strokeWidth={isUpdate ? 3 : 1.2}
+              x1={50 + Math.cos(a) * r1}
+              y1={50 + Math.sin(a) * r1}
+              x2={50 + Math.cos(a) * 44}
+              y2={50 + Math.sin(a) * 44}
+              stroke="#7dd3fc"
+              strokeOpacity={major ? 0.7 : 0.3}
+              strokeWidth={major ? 2 : 1.2}
               strokeLinecap="round"
             />
           );
         })}
-        {UPDATE_TICKS.map((h) => {
-          const a = (h / 24) * Math.PI * 2 - Math.PI / 2;
-          const cx = 50 + Math.cos(a) * 44;
-          const cy = 50 + Math.sin(a) * 44;
-          return (
-            <g key={h} transform={`translate(${cx} ${cy})`}>
-              <circle r="6" fill="none" stroke="#7dd3fc" strokeWidth="1.5" className="update-pulse" />
-              <circle r="3" fill="#e0f2fe" />
-            </g>
-          );
-        })}
+        <line x1="50" y1="50" x2={hx} y2={hy} stroke="#e0f2fe" strokeWidth="2.5" strokeLinecap="round" />
+        <g transform={`translate(${hx} ${hy})`}>
+          <circle r="6" fill="none" stroke="#7dd3fc" strokeWidth="1.5" className="update-pulse" />
+          <circle r="3" fill="#e0f2fe" />
+        </g>
         <circle cx="50" cy="50" r="2.5" fill="#e0f2fe" />
       </svg>
-      <h3 className="mt-3 text-lg font-bold text-white sm:text-xl">逐時預報，每 3 小時更新</h3>
+      <h3 className="mt-3 text-lg font-bold text-white sm:text-xl">逐時預報，每天自動更新多次</h3>
       <p className="mt-1 text-sm leading-relaxed text-sky-100/90">
-        早上就看得到下午的浪和風，出發前再看一次最新版。
+        早上就看得到下午的浪和風。每頁都標出資料更新時間，出發前看一眼。
       </p>
     </div>
   );

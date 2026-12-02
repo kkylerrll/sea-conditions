@@ -40,6 +40,37 @@ export function freshness(iso: string | null | undefined): { time: string; stale
     new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(d) === todayInTaipei();
   return {
     time: sameDay ? hhmm : `${fmt({ month: "numeric", day: "numeric" })} ${hhmm}`,
-    stale: Date.now() - d.getTime() > 6 * 3600 * 1000,
+    // 排程實測間隔中位數約 9 小時、常見 6～11 小時；超過 12 小時才算偏舊
+    stale: Date.now() - d.getTime() > 12 * 3600 * 1000,
   };
+}
+
+const WEEKDAY_ZH = ["日", "一", "二", "三", "四", "五", "六"];
+
+/** YYYY-MM-DD → 「11/16（一）」。日期字串本身就是台灣日期，不做時區換算。 */
+export function shortDateLabel(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${m}/${d}（${WEEKDAY_ZH[wd]}）`;
+}
+
+/** 相對今天（台灣）：「今天」「昨天」「明天」，其他回 null。 */
+export function relativeDayWord(iso: string, today: string = todayInTaipei()): string | null {
+  if (iso === today) return "今天";
+  if (iso === isoPlusDays(today, -1)) return "昨天";
+  if (iso === isoPlusDays(today, 1)) return "明天";
+  return null;
+}
+
+/** ISO 時間轉台灣時間 HH:mm；解析不了回空字串。 */
+export function timeInTaipei(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Taipei",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(d);
 }

@@ -88,7 +88,7 @@ curl -X POST 'https://sea-conditions-api.onrender.com/api/refresh?wait=true'
    （例：`https://sea-conditions.vercel.app`）→ 存檔（會自動重部署）
 
 2. **定時更新海況（GitHub Actions 直接寫 DB）**：
-   `.github/workflows/daily-refresh.yml` 每 3 小時（台灣 02、05、08…23 點）在 Actions runner 上跑
+   `.github/workflows/daily-refresh.yml` cron 設每 3 小時（GitHub 實際約 6～24 小時一次，中位數約 9 小時）在 Actions runner 上跑
    `python -m app.refresh`，**直接寫入 Supabase**，不再經過 Render 的 `/api/refresh`。
    （原因：Render 免費方案共用出口 IP，Open-Meteo 疑似對該 IP 限流（429），後端把失敗吞掉、
    回 `updated_locations:0` 且 HTTP 200，排程照樣綠勾，海況從 2026-10-15 起沒再更新。）
@@ -122,7 +122,7 @@ curl -X POST 'https://sea-conditions-api.onrender.com/api/refresh?wait=true'
 - 開 `https://<你的>.vercel.app` → 6 張潛點卡片有真實浪高/風力/水溫（首開若卡一下是 Render 冷啟動）
 - 點任一潛點 → 未來 4 天、潮汐時間有值
 - 手機開同一個網址 → 單欄排版；Safari「加入主畫面」變 app icon
-- GitHub → Actions → 手動觸發一次「定時更新海況（每 3 小時）」→ 綠勾，**且 log 裡 `failed` 為 `[]`、`updated_locations` = `total_locations`**
+- GitHub → Actions → 手動觸發一次「定時更新海況」→ 綠勾，**且 log 裡 `failed` 為 `[]`、`updated_locations` = `total_locations`**
 
 ---
 

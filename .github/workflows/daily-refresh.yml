@@ -1,6 +1,7 @@
-name: 定時更新海況（每 3 小時）
+name: 定時更新海況
 
-# 每 3 小時一次，對齊台灣時間：UTC 00,03,...,21 = 台灣 08,11,14,17,20,23,02,05
+# cron 設每 3 小時（UTC 00,03,...,21），但 GitHub 免費帳號的 schedule 會延遲或跳過：
+# 2026-11-20～12-02 實測間隔中位數約 9 小時、最長約 24 小時。對外文案只寫「每天自動更新多次」。
 # （13 個地區 × 2 次 Open-Meteo 請求 × 8 次 = 每天約 208 次，遠低於免費額度 10,000 次/天）
 #
 # 為什麼不再打 Render 的 /api/refresh：
@@ -13,6 +14,9 @@ name: 定時更新海況（每 3 小時）
 #   DATABASE_URL  Supabase「Connection pooling」連線字串（postgresql+psycopg://...pooler.supabase.com...?sslmode=require）
 #                 ⚠️ 必須用 pooler，不能用 db.<ref>.supabase.co 直連：直連只有 IPv6，GitHub runner 沒有 IPv6。
 #   CWA_API_KEY   中央氣象署金鑰（潮汐用；沒設只會少潮汐，不會失敗）
+#
+# 觸發方式：只靠下面的 schedule（2026-12-02 決定不接外部 cron）。
+# 若之後需要準時，步驟見 docs/runbooks/external-cron.md（未採用）。
 on:
   schedule:
     - cron: "0 */3 * * *"

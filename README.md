@@ -57,7 +57,7 @@ cd frontend && pnpm exec tsc --noEmit && pnpm lint && pnpm test && pnpm build
 | 前端 | Vercel | push 到 `main` 自動部署 |
 | 後端 | Render（新加坡，Docker，`render.yaml`） | push 到 `main` 自動部署；啟動時跑 `alembic upgrade head` |
 | 資料庫 | Supabase Postgres | — |
-| 海況更新 | GitHub Actions `daily-refresh.yml` | cron 每 3 小時（GitHub 實際約 5～7 小時一次），直接寫 Supabase |
+| 海況更新 | GitHub Actions `daily-refresh.yml` | cron 設每 3 小時（GitHub 實際約 6～24 小時一次，中位數約 9 小時），直接寫 Supabase；對外文案寫「每天自動更新多次」 |
 
 AI 白話建議目前是關的（`USE_LLM=false`），都是模板句。
 
