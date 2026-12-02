@@ -259,6 +259,64 @@ print('地區總數:', len(d))          # 應為 13
 
 ---
 
+## 帳號登入設定（選填；你操作，約 15 分鐘）
+
+登入只用來讓收藏跨裝置同步。**程式已上線也沒關係：沒設下面這些變數時，網站完全不顯示登入、行為跟以前一樣。**
+後端遷移（`user_favorites` 表）會在 Render 下次部署時由 `alembic upgrade head` 自動建立，不用手動。
+
+### 1. 抄 Supabase 的網址與金鑰
+
+Supabase Dashboard → Project Settings → API：抄 **Project URL**（`https://<project-ref>.supabase.co`）與 **publishable（anon）key**。
+不要抄 service_role。
+
+### 2. 建 Google OAuth 用戶端
+
+Google Cloud Console → APIs & Services → Credentials → Create Credentials → OAuth client ID → 類型選 **Web application**。
+**Authorized redirect URIs** 填 `https://<project-ref>.supabase.co/auth/v1/callback`。
+同一個專案的 OAuth consent screen 要先設好（App name、support email、developer email；測試階段把自己加進 Test users，或直接 Publish）。
+
+### 3. Supabase 開 Google 並設定網址
+
+- Authentication → Providers → Google：貼 Client ID／Client secret，啟用。
+- Authentication → URL Configuration：
+  - Site URL：`https://sea-conditions.vercel.app`
+  - Redirect URLs 加兩行：`https://sea-conditions.vercel.app/auth/callback`、`http://localhost:3006/auth/callback`
+
+### 4. Vercel 設前端環境變數
+
+Vercel → Settings → Environment Variables（Production 與 Preview 都勾）：
+
+- `NEXT_PUBLIC_SUPABASE_URL` = Project URL
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = publishable（anon）key
+
+存檔後 **Redeploy**（`NEXT_PUBLIC_` 變數是 build 時寫進去的，不重新部署不會生效）。
+
+### 5. Render 設後端環境變數
+
+Render → sea-conditions-api → Environment：
+
+- `SUPABASE_URL` = 同一個 Project URL。後端用它驗 token 的簽發者，並從 `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` 抓公鑰驗簽（新版 ES256/RS256 專案）。
+- 如果 Supabase 專案的 JWT 還是舊的 HS256（Project Settings → JWT Keys 顯示 **Legacy JWT secret**），改（或另外）設 `SUPABASE_JWT_SECRET` = 那串 secret。
+
+存檔後 Render 會自動重啟。
+
+### 確認方式
+
+| 步驟之後 | 怎麼確認 |
+| --- | --- |
+| 5（後端） | `curl -s https://sea-conditions-api.onrender.com/health`，輸出的 `"auth"` 要是 `true`（沒設是 `false`） |
+| 4（前端） | `curl -s https://sea-conditions.vercel.app/explore` 不會有「登入」字樣（登入按鈕 mount 後才出現），所以請直接開網頁：右上角要看到「登入」；首頁右上角也要有 |
+| 3（Google） | 點「登入」→「用 Google 登入」→ 選帳號 → 回到原本的頁面，右上角變成頭像 |
+| 同步 | 登入後收藏一個潛點，換一個瀏覽器登入同一個帳號，收藏要在 |
+
+注意：
+
+- Email 登入連結要在**寄出的同一個瀏覽器**打開才有效（PKCE）；手機信箱 App 內建瀏覽器打開會失敗，改用「在瀏覽器開啟」。
+- Supabase 內建的寄信服務有每小時數量限制，只適合測試，所以 **Google 是主要登入方式**；要正式開放 Email 請在 Supabase 設自己的 SMTP。
+- 要關掉登入：把 Vercel 的兩個 `NEXT_PUBLIC_SUPABASE_*` 刪掉再 Redeploy，網站就回到沒有登入的樣子（後端的 `/api/me/*` 對沒 token 的請求一律 401／503，不影響其他功能）。
+
+---
+
 ## 之後要補的（非上線必須）
 
 - **`/api/refresh` 加保護**：現在是公開端點（只是重抓資料、上游 API 免費，風險低）。可加 `REFRESH_TOKEN`。
