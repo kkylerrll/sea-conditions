@@ -5,6 +5,13 @@
 
 ---
 
+## 2026-12-02　建議的新文案「約每 6 小時」也沒對過執行紀錄
+
+- 症狀：要把「每 3 小時」改成「約每 6 小時」，動手前查 `gh run list` 才發現實際間隔中位數約 9 小時、最長 24 小時。
+- 根因：沿用舊 HANDOFF 的「約 5～7 小時」，沒重新量。
+- 修法：文案改成不承諾頻率的「每天自動更新多次」，錶面拿掉固定刻度，舊資料警示門檻從 6 小時放寬到 12 小時。
+- 避免：任何頻率、時效的文案，寫之前用 `gh run list --workflow daily-refresh.yml --limit 30` 算一次間隔；連提案給使用者之前都要先量。
+
 ## 2026-12-02　worktree 的 backend/.venv 是 symlink，pip install 會改到主目錄的 venv
 
 - 症狀：在 `account-login` worktree 裡 `pip install PyJWT[crypto]` 後，主目錄 `/Users/sdsfg/sea-conditions/backend/.venv` 也多了套件（pytest 輸出路徑指向主目錄）。
