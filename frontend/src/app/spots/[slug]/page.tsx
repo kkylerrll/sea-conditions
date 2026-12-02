@@ -4,6 +4,7 @@ import FavoriteButton from "@/components/FavoriteButton";
 import ForecastStrip from "@/components/ForecastStrip";
 import Freshness from "@/components/Freshness";
 import HeroWaves from "@/components/HeroWaves";
+import MarkVisited from "@/components/MarkVisited";
 import LiveCams from "@/components/LiveCams";
 import { ReportHeroButton, ReportHeroCount } from "@/components/ReportHeroLinks";
 import ReportsSection from "@/components/ReportsSection";
@@ -62,6 +63,7 @@ export default async function SpotPage({
 
   return (
     <main className="mx-auto max-w-5xl space-y-8 sm:space-y-10">
+      <MarkVisited />
       {/* ───────── Hero：地名 + 判定 + 三塊視覺（羅盤／水溫／潮汐） ───────── */}
       <section aria-labelledby="spot-title">
         <div className="hero-ocean relative overflow-hidden rounded-[1.75rem] px-5 pb-20 pt-5 text-white shadow-lift sm:px-9 sm:pb-24 sm:pt-7">

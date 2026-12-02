@@ -169,3 +169,17 @@ class Report(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     location: Mapped[Location] = relationship()
+
+
+class UserFavorite(Base):
+    """登入使用者的收藏。user_id 是 Supabase Auth 的 sub（uuid 字串），不建使用者表；
+    position 保留使用者排的順序。"""
+
+    __tablename__ = "user_favorites"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    location_slug: Mapped[str] = mapped_column(
+        String(64), ForeignKey("locations.slug", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

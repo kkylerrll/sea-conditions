@@ -4,6 +4,8 @@
 // 讀寫都包 try/catch：私密瀏覽或被封鎖時，收藏只在這次瀏覽期間有效。
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { getMyFavorites, putMyFavorites } from "./api";
+import { useAuth } from "./auth";
 
 const KEY = "sea-conditions:favorites";
 export const FILTER_KEY = "sea-conditions:explore-filter";
@@ -29,6 +31,15 @@ function parse(raw: string | null): string[] {
   try {
     const v = raw ? JSON.parse(raw) : [];
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 直接讀 localStorage 的收藏（沒有 Provider 的頁面，例如首頁回訪捷徑用）。 */
+export function readStoredFavorites(): string[] {
+  try {
+    return parse(window.localStorage.getItem(KEY));
   } catch {
     return [];
   }
@@ -66,6 +77,14 @@ export function FavoritesProvider({
   const [toast, setToast] = useState<Toast | null>(null);
   const warnedRef = useRef(false);
   const toastSeq = useRef(0);
+  const auth = useAuth();
+  const userId = auth.user?.id ?? null;
+  const getAccessToken = auth.getAccessToken;
+  // 這個帳號已經跟伺服器合併過（之後的 toggle 才會 PUT 回去）
+  const syncedFor = useRef<string | null>(null);
+  const syncStarted = useRef<string | null>(null);
+  // PUT 排隊一個接一個送，避免連按兩下時舊的請求後到、蓋掉新的
+  const pushQueue = useRef<Promise<void>>(Promise.resolve());
 
   const valid = useMemo(() => new Set(validSlugs), [validSlugs]);
   const slugs = useMemo(() => stored.filter((s) => valid.has(s)), [stored, valid]);
@@ -90,6 +109,19 @@ export function FavoritesProvider({
     setToast({ ...t, id: toastSeq.current });
   }, []);
 
+  const pushRemote = useCallback(
+    (list: string[]) => {
+      if (!userId || syncedFor.current !== userId) return;
+      pushQueue.current = pushQueue.current
+        .then(async () => {
+          const token = await getAccessToken();
+          if (token) await putMyFavorites(token, list);
+        })
+        .catch((e) => console.warn("收藏同步失敗（本機已存）", e));
+    },
+    [userId, getAccessToken],
+  );
+
   const write = useCallback(
     (next: string[]) => {
       const cleaned = next.filter((s) => valid.has(s));
@@ -99,9 +131,11 @@ export function FavoritesProvider({
       // 回傳 false 表示這次已經顯示了「存不進去」的提示，呼叫端不要再蓋掉它
       try {
         window.localStorage.setItem(KEY, JSON.stringify(cleaned));
+        pushRemote(cleaned);
         return true;
       } catch {
         setPersistent(false);
+        pushRemote(cleaned);
         if (!warnedRef.current) {
           warnedRef.current = true;
           showToast({ text: "這個瀏覽器沒辦法記住收藏（可能開了無痕模式），關掉分頁就會不見。", ms: 8000 });
@@ -110,8 +144,34 @@ export function FavoritesProvider({
         return true;
       }
     },
-    [valid, showToast],
+    [valid, showToast, pushRemote],
   );
+
+  // 變成「已登入」時合併一次：伺服器的順序在前，加上本機的，寫回本機再 PUT 回伺服器。
+  // 登出不清本機收藏。
+  useEffect(() => {
+    if (!userId) {
+      syncedFor.current = null;
+      syncStarted.current = null;
+      return;
+    }
+    // 地區清單是空的（後端沒回）時不合併，write 會把所有收藏當成無效清掉
+    if (!ready || valid.size === 0 || syncStarted.current === userId) return;
+    syncStarted.current = userId;
+    (async () => {
+      try {
+        const token = await getAccessToken();
+        if (!token) throw new Error("沒有 access token");
+        const remote = await getMyFavorites(token);
+        const merged = Array.from(new Set([...remote, ...readStoredFavorites()])).filter((s) => valid.has(s));
+        write(merged);
+        await putMyFavorites(token, merged);
+        syncedFor.current = userId;
+      } catch (e) {
+        console.warn("收藏合併失敗，先用本機收藏", e);
+      }
+    })();
+  }, [ready, userId, valid, getAccessToken, write]);
 
   const toggle = useCallback(
     (slug: string, name: string) => {

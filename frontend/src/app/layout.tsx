@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import AppChrome from "@/components/AppChrome";
+import { AuthProvider } from "@/lib/auth";
 import { getLocations } from "@/lib/api";
 import type { Location } from "@/lib/types";
 import "./globals.css";
@@ -49,10 +50,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="zh-Hant">
       <body>
-        {/* AppChrome 用 useSearchParams 讀 ?activity=，Next 14 要求外層要有 Suspense */}
-        <Suspense fallback={<ChromeFallback>{children}</ChromeFallback>}>
-          <AppChrome locations={locations}>{children}</AppChrome>
-        </Suspense>
+        <AuthProvider>
+          {/* AppChrome 用 useSearchParams 讀 ?activity=，Next 14 要求外層要有 Suspense */}
+          <Suspense fallback={<ChromeFallback>{children}</ChromeFallback>}>
+            <AppChrome locations={locations}>{children}</AppChrome>
+          </Suspense>
+        </AuthProvider>
       </body>
     </html>
   );

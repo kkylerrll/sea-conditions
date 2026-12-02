@@ -1,5 +1,6 @@
 import Link from "next/link";
 import BestDays from "@/components/BestDays";
+import MarkVisited from "@/components/MarkVisited";
 import HeroWaves from "@/components/HeroWaves";
 import HomeExplorer from "@/components/HomeExplorer";
 import Freshness from "@/components/Freshness";
@@ -90,6 +91,7 @@ export default async function ExplorePage({
 
   return (
     <main className="mx-auto max-w-[88rem] space-y-6">
+      <MarkVisited />
       {/* 頁首：日期 + 大標 + 今日摘要大字 */}
       <header className="hero-ocean relative overflow-hidden rounded-[1.75rem] px-5 pb-16 pt-6 text-white shadow-lift sm:px-9 sm:pb-20 sm:pt-8">
         <div className="grid gap-6 md:grid-cols-[1fr_auto] md:items-end">

@@ -5,6 +5,7 @@ import StickyLandingCta from "@/components/landing/StickyLandingCta";
 import DepthMeter from "@/components/landing/DepthMeter";
 import { ChapterScrubber } from "@/components/landing/ChapterChrome";
 import { CHAPTERS, CHAPTER_SPAN } from "@/components/landing/chapters";
+import WelcomeBack from "@/components/landing/WelcomeBack";
 import { CoverageInfo, DiveSurfContrastInfo, UpdateRhythmInfo } from "@/components/landing/InfoPoints";
 
 // 三.js 場景整支動態載入、關掉 SSR：建構子會摸 window/WebGL，伺服器端執行會
@@ -40,9 +41,12 @@ export default function HomePage() {
             <p className="chapter-kicker">台灣海況預報</p>
             <h1 className="chapter-title">海況去不去</h1>
             <p className="chapter-body">今天能不能下水，潛水和衝浪分開判讀，一眼看懂。</p>
-            <Link href="/explore" className="chapter-cta">
-              開始使用
-            </Link>
+            {/* 來過或已登入的人換成「歡迎回來＋收藏捷徑＋直接看海況」；其他人看到原本的開始使用 */}
+            <WelcomeBack>
+              <Link href="/explore" className="chapter-cta">
+                開始使用
+              </Link>
+            </WelcomeBack>
             <div className="scroll-cue">
               <span className="text-xs">往下看看</span>
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" className="scroll-cue-arrow">

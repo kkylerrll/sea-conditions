@@ -38,4 +38,26 @@ export async function postReport(slug: string, body: ReportInput): Promise<PostR
   }
 }
 
+/** 登入使用者的收藏（Supabase access token）。失敗直接 throw，呼叫端自己決定要不要吭聲。 */
+export async function getMyFavorites(token: string): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/api/me/favorites`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`API /api/me/favorites 回應 ${res.status}`);
+  const body = (await res.json()) as { slugs?: unknown };
+  return Array.isArray(body.slugs) ? body.slugs.filter((s): s is string => typeof s === "string") : [];
+}
+
+export async function putMyFavorites(token: string, slugs: string[]): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/api/me/favorites`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ slugs }),
+  });
+  if (!res.ok) throw new Error(`API PUT /api/me/favorites 回應 ${res.status}`);
+  const body = (await res.json()) as { slugs?: unknown };
+  return Array.isArray(body.slugs) ? body.slugs.filter((s): s is string => typeof s === "string") : [];
+}
+
 export { API_BASE };

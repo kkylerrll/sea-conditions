@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     # 回報防濫用：ip_hash = sha256(ip + salt)。正式環境請設 REPORT_SALT；沒設用固定預設值
     report_salt: str = "sea-conditions-report-salt"
 
+    # 帳號登入（Supabase Auth）。兩個都不設 = 登入功能關閉，/api/me/* 回 503。
+    # supabase_url：Project URL（驗 iss、抓 JWKS）；supabase_jwt_secret：舊版 HS256 專案才需要
+    supabase_url: str = ""
+    supabase_jwt_secret: str = ""
+
     cors_origins: str = "http://localhost:3000"
 
     @field_validator("database_url")

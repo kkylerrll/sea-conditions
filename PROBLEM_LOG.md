@@ -5,6 +5,15 @@
 
 ---
 
+## 2026-12-02　worktree 的 backend/.venv 是 symlink，pip install 會改到主目錄的 venv
+
+- 症狀：在 `account-login` worktree 裡 `pip install PyJWT[crypto]` 後，主目錄 `/Users/sdsfg/sea-conditions/backend/.venv` 也多了套件（pytest 輸出路徑指向主目錄）。
+- 根因：worktree 的 `backend/.venv` 是指向主目錄 venv 的 symlink，兩邊共用同一個環境。
+- 修法：加依賴時 `requirements.txt` 與 venv 一起改，並在交接時說明主目錄 venv 已被動到（只是多裝套件，沒有衝突）。
+- 避免：worktree 要加／升級 Python 套件前先看 `ls -la backend/.venv`；要隔離就在 worktree 另建 venv。
+
+---
+
 ## 2026-12-02　CLAUDE.md 寫的 CI 檔名在 main 上不存在
 
 - 症狀：在 `creature-realism` 上把 CLAUDE.md 改成「CI 在 `ci.yml`」，併入 main 後才發現 main 已由 #8 換成 `ci-frontend.yml`／`ci-backend.yml`；併入後本機 tsc 也因 main 新增的 vitest 沒裝而失敗。

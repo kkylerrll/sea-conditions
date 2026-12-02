@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { RefObject } from "react";
+import AccountButton from "@/components/AccountButton";
 import { ACTIVITY_KIND_ZH, type ActivityKind } from "@/lib/sea";
 
 interface Props {
@@ -72,8 +73,9 @@ export default function Header({
           <span className="truncate text-base font-bold text-slate-900 sm:text-lg">海況去不去</span>
         </Link>
 
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
           {showActivityToggle && <ActivityToggle activity={activity} onChange={onActivityChange} />}
+          <AccountButton />
         </div>
       </div>
     </header>

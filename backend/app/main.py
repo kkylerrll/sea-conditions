@@ -11,7 +11,7 @@ from .config import settings
 from .db import SessionLocal
 from .migrate import run_migrations
 from .models import Location
-from .routers import conditions, locations
+from .routers import conditions, locations, me
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -29,6 +29,7 @@ app.add_middleware(
 
 app.include_router(locations.router)
 app.include_router(conditions.router)
+app.include_router(me.router)
 
 
 @app.on_event("startup")
@@ -58,4 +59,8 @@ def health() -> dict:
     dialect = settings.database_url.split("://", 1)[0].split("+", 1)[0]
     # Render 部署時注入 RENDER_GIT_COMMIT；部署後比對它確認新版本真的上線
     commit = os.environ.get("RENDER_GIT_COMMIT", "")[:7] or None
-    return {"status": "ok", "llm": settings.use_llm, "db": dialect, "commit": commit}
+    return {
+        "status": "ok",
+        "llm": settings.use_llm, "db": dialect, "commit": commit,
+        "auth": bool(settings.supabase_url or settings.supabase_jwt_secret),
+    }
