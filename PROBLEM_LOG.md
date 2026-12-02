@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-11-19　回報的每日／重複限制可用偽造 X-Forwarded-For 繞過
+
+- 症狀：同一個人每次換 `X-Forwarded-For` 就能無限送同地區同日同活動的回報，重複（409）與每日 5 則（429）限制形同虛設。
+- 根因：`_client_ip` 取 XFF 第一個值，但 Render 前面還有 Cloudflare，第一個值是用戶端自己填的，可偽造。
+- 修法：改依序取 `True-Client-IP`、`CF-Connecting-IP`、`request.client.host`，不再讀 XFF；加測試固定 True-Client-IP、每次換 XFF，第 2 筆要 409。同時補上「活動需被該地區支援」（422）與能見度 StrictInt 0–30。
+- 避免：用來做限流、去重的 IP，只信任基礎設施自己加的 header（True-Client-IP／CF-Connecting-IP），不信任 XFF 的第一個值；測試要包含「偽造 header 不能繞過」的案例。
+
+## 2026-11-19　本機從瀏覽器送「實測回報」會被 CORS 擋掉
+
+- 症狀：本機前端（3006 或其他埠）在瀏覽器 POST `/api/locations/{slug}/reports`，預檢 OPTIONS 回 400；curl 直接打卻是 201。
+- 根因：後端 `cors_origins` 預設只有 `http://localhost:3000`，但專案 dev server 跑在 3006。以前前端幾乎都在 server 端抓資料，只有「重新抓海況」走瀏覽器，沒人注意到。正式環境 Render 的 `CORS_ORIGINS` 有設 vercel 網域，沒問題。
+- 修法：本機起後端時加 `CORS_ORIGINS=http://localhost:3006`（多個用逗號分隔）。
+- 避免：新增「瀏覽器直接打後端」的功能時，本機要用實際的前端埠做一次 OPTIONS 預檢：`curl -i -X OPTIONS <api> -H 'Origin: http://localhost:<埠>' -H 'Access-Control-Request-Method: POST'`。用 curl 測 POST 不會經過 CORS，看不出問題。
+
+## 2026-11-19　CWA 潮汐對基隆市、高雄市「請求成功但解析不到」
+- **症狀**：refresh 的 `tide_failed_locations` 固定是基隆市、高雄市（北海岸、旗津），請求 200 但沒有潮汐。
+- **根因**：`seed_data.py` 的 `cwa_tide_station` 寫「基隆市」「高雄市」，CWA F-A0021-001 沒有城市層級的站名，只有「縣市＋鄉鎮區」（基隆市中正區）、漁港／潛點／衝浪點。查不到的名稱不報錯，回 `TideForecasts: []`。用真實金鑰實測確認。
+- **修法**：改成「基隆市中正區」「高雄市旗津區」；正式 DB 不會重跑 seed，所以加遷移 `c3e5a7b9d1f2` 更新；加測試鎖住（真實樣本解析、空結果在 strict 要拋錯、seed 不得出現城市層級站名）。
+- **避免**：新增 `cwa_tide_station` 前先用金鑰查 F-A0021-001 不帶 LocationName 的完整站名清單；seed_data 改欄位時，正式 DB 要靠遷移同步（seed 只在資料庫沒有地點時才跑）。
+
+## 2026-11-19　macOS 的 `sed -i` 少了參數，`&&` 串起來的後半段（寫測試檔）整段沒執行
+- **症狀**：pytest 全綠，但新的 `tests/test_reports.py` 根本沒被建立。
+- **根因**：BSD sed 的 `-i` 需要備份副檔名參數（`sed -i ''`），失敗後 `&&` 後面的 heredoc 都被跳過，而我只看了 pytest 通過數。
+- **修法**：用 `sed -i ''`；重寫測試檔。
+- **避免**：在 macOS 改檔用 Edit 工具或 `sed -i ''`；交付前用 `git status` 對照預期的新檔案清單，不只看測試通過。
+
+## 2026-11-07　`tools/check.sh` 在中文訊息裡報 `dev_pid: unbound variable`
+- **症狀**：`tools/check.sh --build` 在 dev server 開著時，沒有印出「略過 build」，而是 `line 44: dev_pid…: unbound variable`。
+- **根因**：`$dev_pid）` 後面緊接全形括號，bash 把它算進變數名稱，`set -u` 就報錯。`~/.claude/lessons/shell-scripting.md` 第一條早就寫了，但寫腳本前沒先讀。
+- **修法**：改成 `${dev_pid}`。
+- **避免**：寫或改任何 shell 腳本之前先讀 `~/.claude/lessons/shell-scripting.md`；中文訊息裡的變數一律寫 `${var}`。
+
+---
+
 ## 2026-10-31　套用 kit 的 CI：`ruff --fix` 差點弄壞本機 3.9、`next lint` 讓 CI 卡在互動選單
 - **症狀**：ruff 回報 121 個錯誤、117 個「可自動修」，大多是 `Optional[X]` → `X | None`。前端 CI 的 lint 步驟（`next lint`）在沒有 ESLint 設定時跳出「How would you like to configure ESLint?」選單，非互動環境直接 exit 1。
 - **根因**：專案沒有 ruff 設定，預設規則讓 pyupgrade 改寫型別註解；但本機是 Python 3.9，SQLAlchemy `Mapped[...]` 和 Pydantic 會在執行期解析註解，`X | None` 在 3.9 會炸（`models.py`、`schemas.py` 有註解說明）。前端從來沒裝過 ESLint，所以 production build 一直默默跳過 lint。

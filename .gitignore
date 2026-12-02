@@ -30,3 +30,7 @@ backend/cwa_sample_tide.json
 # typescript incremental build info
 frontend/tsconfig.tsbuildinfo
 *.tsbuildinfo
+
+# Claude Code 的本機 worktree 與驗收截圖
+.claude/worktrees/
+.claude/handoff-shots/
