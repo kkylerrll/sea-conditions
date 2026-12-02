@@ -45,6 +45,10 @@ import {
 import { cameraPitchAt, DIVER_INTRO_END, DIVER_INTRO_START } from "./cameraPath";
 import { BUOY_TILT, WORLD_UNITS_PER_METER } from "./ocean/config";
 import { canBuildOcean, OceanWorld } from "./ocean/oceanWorld";
+import { MarineSnow } from "./marineSnow";
+import { CombJellies, type ScreenExclusion } from "./combJellies";
+import { LanternfishSchool } from "./lanternfish";
+import { applyAbyssHide, createAbyssHideUniforms } from "./abyssHide";
 import {
   MODEL_REGISTRY,
   ALL_MODELS,
@@ -53,6 +57,10 @@ import {
   JELLY_GLOW_BASE,
   JELLY_GLOW_AMP,
   JELLY_GLOW_SPEED,
+  UNITS_PER_M,
+  SMALL_FISH_LEGIBILITY_BOOST,
+  ABYSS_LEGIBILITY_BOOST,
+  type ModelEntry,
   type ModelName,
 } from "./models";
 import { buildPlaceholder, addDiverRimShader } from "./placeholders";
@@ -75,7 +83,7 @@ const DEPTH_GRADIENT_STOPS: { depthM: number; top: THREE.Color; bottom: THREE.Co
   { depthM: 20, top: new THREE.Color(0x178bcc), bottom: new THREE.Color(0x0a5f9e) },
   { depthM: 40, top: new THREE.Color(0x0d5f9e), bottom: new THREE.Color(0x063a6b) },
   { depthM: 100, top: new THREE.Color(0x073a66), bottom: new THREE.Color(0x03213f) },
-  { depthM: 300, top: new THREE.Color(0x031a33), bottom: new THREE.Color(0x020d1c) },
+  { depthM: 300, top: new THREE.Color(0x021327), bottom: new THREE.Color(0x010a16) },
   { depthM: 1000, top: new THREE.Color(0x020812), bottom: new THREE.Color(0x010307) },
 ];
 
@@ -99,7 +107,7 @@ function sampleDepthGradient(depthM: number): { top: THREE.Color; bottom: THREE.
 
 // 除錯模式 `?diveDebug=all`（見 setupDebugAllScene）：每個模型依自己的
 // bbox 最長邊正規化到這個世界單位長度——不用 models.ts 裡那份給正式場景
-// 調好的 scale（那份是配合攝影機景深/車道距離算的，七種生物刻意大小不一），
+// 真實比例 scale（bodyLengthM 換算，小丑魚跟鎚頭鯊差將近 20 倍），
 // 除錯排排站要讓大家「看起來差不多大」才方便一次比較朝向。
 const DEBUG_ALL_TARGET_SIZE = 1.6;
 // 除錯排排站：所有生物固定速度從左往右移動（不套用 sin 波來回，見使用者
@@ -111,7 +119,9 @@ const DEBUG_ALL_SPEED = 0.6;
 // environmentDarkness(progress)）× 這個常數——淺水 depthFrac≈0 時完全是 0，
 // 只有深海才慢慢浮現，見 update() 最後怎麼把這個值寫進每顆材質的
 // userData.rimUniforms。
-const DIVER_RIM_MAX_STRENGTH = 1.3;
+// round 21：1.3 是在輪廓光 shader 其實沒生效（placeholders.ts 的 chunk 名稱過期）時設的數字，
+// 修好之後 1.3 會把潛水員照成泛白的 X 光片；0.55 讓防寒衣、氣瓶、蛙鞋只帶一圈冷色邊。
+const DIVER_RIM_MAX_STRENGTH = 0.55;
 
 // 每種生物「大概會被捲到」的捲動進度區間（不是深度區間！）。刻意重疊
 // （珊瑚礁魚跟鯖魚重疊、鯖魚跟海龜/鎚頭鯊重疊、深海兩種互相重疊也跟
@@ -123,7 +133,10 @@ const DIVER_RIM_MAX_STRENGTH = 1.3;
 // （MIN_CREATURE_DEPTH_M）之後——水面上不會有任何生物。progressAt(深度) 寫的區間
 // 本來就以公尺為準，不用搬。
 const REEF_RANGE: [number, number] = [remapLegacyProgress(0.02), remapLegacyProgress(0.35)];
-const SCHOOL_RANGE: [number, number] = [remapLegacyProgress(0.25), remapLegacyProgress(0.55)];
+// round 20 回饋：「20~40 m 有一大群很奇怪的魚」，而且到 100 m 還蓋在文字上——舊的
+// remapLegacyProgress(0.25~0.55) 換成深度大約是 15~100 m。改用 progressAt() 直接寫
+// 公尺：黃鰭鮪群只在 15~45 m 出現。
+const SCHOOL_RANGE: [number, number] = [progressAt(15), progressAt(45)];
 // 原本上緣停在 0.7（約 43m），水母要等到 progressAt(90)（約 0.78）才上場——
 // 中間 43~90m 這段捲動區間沒有任何生物的 band 覆蓋到,畫面會整個空掉。
 // 上緣延到 progressAt(120)，跟水母新的下緣（progressAt(90)）重疊一段，
@@ -147,7 +160,9 @@ const TURTLE_RANGE: [number, number] = [progressAt(Math.max(3, MIN_CREATURE_DEPT
 // 完全沒有生物的空窗——改成 progressAt(90) 跟海龜/鎚頭鯊延長後的上緣
 // 重疊，捲動過程才會一直有東西經過。
 const ANGLER_RANGE: [number, number] = [progressAt(300), 1.0];
-const JELLY_RANGE: [number, number] = [progressAt(90), 1.0];
+// round 21：海月水母（Aurelia）是近岸表層的水母，出現在 90~1000m 懂潛水的人一看就知道不對
+// ——搬回 5~25m，跟珊瑚礁魚同場。深淵的「水母」改成程序化的櫛水母（見 combJellies.ts）。
+const JELLY_RANGE: [number, number] = [progressAt(5), progressAt(25)];
 
 // round 8：鯖魚群是唯一的「school」物種——整群共用一個代表深度去算水平
 // 車道的可視寬度（見 DiveEngine.groupLaneHalfWidth／updateCreatures 的
@@ -155,7 +170,15 @@ const JELLY_RANGE: [number, number] = [progressAt(90), 1.0];
 // 鯖魚的 zRange（[-8,-1]）中點附近即可，不需要跟每個成員的 laneZ 對齊
 // ——那個 laneZ 只用來算 recycleGroupY 的 viewHalf 跟景深（視覺上的遠近
 // 分散），跟這裡的水平位置是兩件事。
-const MACKEREL_Z = -4.5;
+// round 20：體型改成真實比例後（1.6 m 的鮪魚＝0.97 單位），-4.5 太遠會縮成一排小點；
+// 拉到 -2.5（離鏡頭 8.5，在潛水員 z≈1 的後面，不會比潛水員更貼近鏡頭）。
+const MACKEREL_Z = -2.5;
+// round 20：鮪魚群隊形的水平半寬（見 spawnCreatures 的 formationOffset）跟桌機版
+// 左側文字欄右緣（佔畫面寬度的比例，globals.css 文字欄約 140~635px／1440px）。
+const SCHOOL_FORMATION_HALF_X = 2.4;
+const SCHOOL_TEXT_COLUMN_RIGHT_FRAC = 0.45;
+// round 20 第二輪：桌機鮟鱇魚車道左端（佔畫面寬度的比例），見 spawnCreatures 鮟鱇魚那段。
+const ANGLER_LANE_LEFT_FRAC = 0.47;
 
 // round 13：生物能到的最淺 Y（世界單位，海平面在 y=0）。約 3.4 m 深——再淺的話
 // 從水下往上看會看到魚貼在水面上，從水上看也可能被浪頭露出來。
@@ -207,19 +230,41 @@ const SCHOOL_TIMESCALE_AMP = 0.25;
 // 拒絕過可見光柱），只是讓材質算光照時多一個方向光源。
 // 強度由 environmentDarkness 在 FLASH_DARK_START~FLASH_DARK_END 之間
 // smoothstep 淡入；decay=2 為物理衰減，FLASH_DISTANCE 以外截斷。
-// 光源放在「鏡頭側、瞄準點前方 FLASH_STANDOFF」處，光池半徑 ≈ tan(angle)×standoff ≈ 3.8。
+// 光源在潛水員手上（round 21，見 updateFlashlight），光池半徑 ≈ tan(angle)×（潛水員到目標點的距離）。
 // decay=2 時強度 ∝ 距離²：原 140 @ 約 8 單位 → 7 單位約 110。
-const FLASH_MAX_INTENSITY = 200; // round 12 回饋「可以再亮一點」：110 → 200
+// round 21：光源搬到潛水員手上之後離近處的生物只有 2~3 單位，decay=2 會把牠們照到過曝成白色；
+// 改 decay=1、強度 26，2.5~6 單位內的亮度落在原本（200 @ 約 7 單位，decay 2）的同一個量級。
+const FLASH_MAX_INTENSITY = 26; // round 12 回饋「可以再亮一點」：110 → 200；round 21 換光源位置後重調
 const FLASH_ANGLE = 0.5;
 const FLASH_PENUMBRA = 0.8;
-const FLASH_DECAY = 2;
-const FLASH_STANDOFF = 7;
+const FLASH_DECAY = 1;
+// round 21：光源改在潛水員手上，目標點至少離他這麼遠（世界單位）。
+const FLASH_MIN_REACH = 1.2;
 const FLASH_DISTANCE = 16;
 const FLASH_DARK_START = 0.35;
 const FLASH_DARK_END = 0.75;
 const FLASH_COLOR = 0xfff1d6;
+// round 21：深海全黑。平光在這兩個深度之間淡到 ABYSS_FLAT_LIGHT；生物的 rim floor
+// 也乘上 (1 - abyss × ABYSS_RIM_CUT)，沒被手電筒照到就只剩極淡的剪影。
+const ABYSS_LIGHT_START_M = 150;
+const ABYSS_LIGHT_END_M = 300;
+const ABYSS_FLAT_LIGHT = 0.015;
+const ABYSS_RIM_CUT = 0.92;
+// 櫛水母放大倍率：深海的大型球櫛水母約 15~22 cm，照真實比例在畫面上只有 30 px 左右，
+// 彩虹櫛帶糊成一條線——放大 3 倍（約 0.5~0.7 m 的視覺尺寸），牠是深淵的主角，要看得清楚。
+const COMB_JELLY_BOOST = 3;
+// ⑤ 最後一章（CTA「開始使用」）的範圍：這段深度內生物逐漸只剩 1 隻鮟鱇魚＋2 隻櫛水母。
+const FINALE_START_M = 850;
+const FINALE_END_M = 970;
+// 燈籠魚體長 7~12 cm，照真實比例在畫面上只有 10 px——放大 2.5 倍，讀得出「一群小魚」。
+const LANTERNFISH_BOOST = 2.5;
+// 潛水員身上的近距離點光源（見 diverLamp）：只照得到他自己（約 1.6 單位）——範圍太大會把
+// 旁邊的鮟鱇魚也照亮，手電筒「照到／沒照到」的對比就不見了。
+const DIVER_LAMP_INTENSITY = 2.4;
+const DIVER_LAMP_DISTANCE = 1.6;
 // 游標對應的目標點落在這個 z 平面（生物車道大約 -1~-8 的中段）。
 const FLASH_PLANE_Z = -4;
+const FLASH_PLANE_Z_ABYSS = 0.2;
 // 目標點指數平滑時間常數（秒）。
 const FLASH_AIM_TAU = 0.15;
 
@@ -414,10 +459,181 @@ function keepOnlyFirstReefFish(mesh: THREE.SkinnedMesh, keepPrefix: string): num
 //            本身也是「直線移動」,只是位移量從群體算,不是各自獨立算。
 //   drift    水母——沒有前進方向,維持原地的垂直漂浮＋小幅度搖擺,不再
 //            繞圈。
+/**
+ * round 20：從模型自己的 bbox 反推縮放值，讓世界大小＝真實體長 × UNITS_PER_M（見
+ * models.ts 的 bodyLengthM）。量的是「scale=1、rotationOffset 已套用」的姿態。
+ *
+ * 靜態 mesh：原始幾何 bbox × matrixWorld。SkinnedMesh 不能這樣量——原始頂點常常
+ * 是另一套單位（鎚頭鯊原始幾何只有 0.06 長，真正的大小藏在骨架的縮放裡），一定要
+ * 走骨架：updateMatrixWorld 之後 SkinnedMesh.computeBoundingBox() 會逐頂點套骨頭
+ * 矩陣。這時 scale=1、rotationOffset 也跟 GLTFLoader 綁定骨架當下一致，所以
+ * bindMatrix 不會有 computeReefRecenterOffset 說的那種對不上的問題。
+ */
+function computeModelScale(name: ModelName, entry: ModelEntry, scene: THREE.Object3D, log: boolean): number {
+  if (entry.fixedScale !== undefined) return entry.fixedScale;
+  scene.scale.setScalar(1);
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const tmp = new THREE.Box3();
+  scene.traverse((o) => {
+    if (o instanceof THREE.SkinnedMesh) {
+      o.computeBoundingBox();
+      if (o.boundingBox) box.union(tmp.copy(o.boundingBox).applyMatrix4(o.matrixWorld));
+      return;
+    }
+    if (!(o instanceof THREE.Mesh)) return;
+    const g = o.geometry as THREE.BufferGeometry;
+    if (!g.boundingBox) g.computeBoundingBox();
+    if (!g.boundingBox) return;
+    box.union(tmp.copy(g.boundingBox).applyMatrix4(o.matrixWorld));
+  });
+  if (box.isEmpty()) return 1;
+  const size = box.getSize(new THREE.Vector3());
+  const axis = entry.lengthAxis ?? entry.proceduralSwim?.axis;
+  const measured = axis === "x" ? size.x : axis === "z" ? size.z : Math.max(size.x, size.z);
+  const boost =
+    entry.legibilityBoost === "smallFish"
+      ? SMALL_FISH_LEGIBILITY_BOOST
+      : entry.legibilityBoost === "abyss"
+        ? ABYSS_LEGIBILITY_BOOST
+        : 1;
+  const scale = (entry.bodyLengthM * UNITS_PER_M * boost) / Math.max(measured, 1e-6);
+  // ?diveDebug 時印出量到的 bbox 跟換算結果，換模型時一眼看出單位有沒有怪。
+  if (log) {
+    console.info(
+      `[landing] ${name} bbox ${size.x.toFixed(3)}×${size.y.toFixed(3)}×${size.z.toFixed(3)} → scale ${scale.toFixed(4)}` +
+        `（${entry.bodyLengthM} m${boost !== 1 ? ` ×${boost}` : ""} ＝ ${(entry.bodyLengthM * UNITS_PER_M * boost).toFixed(2)} 單位）`,
+    );
+  }
+  return scale;
+}
+
+/** 點雲的最小主軸（共變異矩陣最小特徵值的特徵向量），用 Jacobi 旋轉解 3×3 對稱矩陣。 */
+function smallestPrincipalAxis(pts: THREE.Vector3[], c: THREE.Vector3): THREE.Vector3 {
+  const a = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  for (const p of pts) {
+    const d = [p.x - c.x, p.y - c.y, p.z - c.z];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += d[i] * d[j];
+  }
+  const v = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  for (let sweep = 0; sweep < 20; sweep++) {
+    for (const [p, q] of [
+      [0, 1],
+      [0, 2],
+      [1, 2],
+    ]) {
+      if (Math.abs(a[p][q]) < 1e-12) continue;
+      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const cs = 1 / Math.sqrt(t * t + 1);
+      const sn = t * cs;
+      for (let k = 0; k < 3; k++) {
+        const akp = a[k][p];
+        const akq = a[k][q];
+        a[k][p] = cs * akp - sn * akq;
+        a[k][q] = sn * akp + cs * akq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const apk = a[p][k];
+        const aqk = a[q][k];
+        a[p][k] = cs * apk - sn * aqk;
+        a[q][k] = sn * apk + cs * aqk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = v[k][p];
+        const vkq = v[k][q];
+        v[k][p] = cs * vkp - sn * vkq;
+        v[k][q] = sn * vkp + cs * vkq;
+      }
+    }
+  }
+  let m = 0;
+  for (let i = 1; i < 3; i++) if (a[i][i] < a[m][m]) m = i;
+  return new THREE.Vector3(v[0][m], v[1][m], v[2][m]).normalize();
+}
+
+/**
+ * round 20 水母材質（n- 的 Simple Moon Jellyfish）。gltf-transform 的 palette 壓縮把材質
+ * 改名成 PaletteMaterial00x，原本比對 "bell" 的發光從來沒套上去過；而且每顆材質都掛著一格
+ * palette 色票當 map（alpha 幾乎是 0）跟一張全黑的 emissiveMap——加法混合乘的是 src alpha，
+ * 發光被壓成一層灰，觸手則整個看不見。這裡把兩張圖都拿掉，改用每個部位自己的 opacity／
+ * emissive。部位是逐一量過網格的 bbox 對出來的（鐘體最大、口腕懸在鐘體下方、生殖腺在中央）：
+ *   PaletteMaterial001  鐘體（內外兩層）——很淡的半透明，加 fresnel 邊緣光：正對鏡頭的鐘頂
+ *                       幾乎透明、鐘緣最亮，看起來才是「透得過去的一個罩子」而不是實心藥丸
+ *   Moon-Jelly_Canal2   輻管
+ *   PaletteMaterial002／Moon-Jelly_Canal1  中央四個生殖腺環（淡紫）
+ *   PaletteMaterial003／004  口腕（垂在鐘體下）
+ *   Moon-Jelly_Tentacle 鐘緣觸手
+ * 換了別的水母模型這張對照表就要重量。
+ */
+function styleJellyMaterial(m: THREE.MeshStandardMaterial) {
+  const n = m.name.toLowerCase();
+  const part = n.includes("tentacle")
+    ? "tentacle"
+    : n.includes("canal2")
+      ? "canal"
+      : n.includes("canal1") || n.includes("palettematerial002")
+        ? "gonad"
+        : n.includes("palettematerial003") || n.includes("palettematerial004")
+          ? "arm"
+          : "bell";
+  // round 21：水母搬到 5~25m 的陽光水域——原本深淵用的「加法混合＋強 emissive」在亮藍背景
+  // 上會洗成實心白、像發光的燈罩。白天的海月水母是乳白半透明的罩子、中央四個淡粉紫生殖腺
+  // 環、口腕跟鐘緣觸手很淡：改回一般混合，靠陽光／平光照亮，emissive 只留一點點讓背光面不死黑。
+  const P = {
+    bell: { color: 0xe6f3f7, opacity: 0.26, emissive: 0x9fd6e6, k: 0.05, rim: 1.6 },
+    canal: { color: 0xf2f7fa, opacity: 0.22, emissive: 0xbfe6f0, k: 0.04, rim: 0 },
+    gonad: { color: 0xf0c3d6, opacity: 0.6, emissive: 0xd99ab8, k: 0.06, rim: 0 },
+    arm: { color: 0xeaf2f5, opacity: 0.3, emissive: 0xbfe0ea, k: 0.03, rim: 0 },
+    tentacle: { color: 0xf4f8fa, opacity: 0.32, emissive: 0xd0eaf2, k: 0.03, rim: 0 },
+  }[part];
+  m.map = null;
+  m.emissiveMap = null;
+  m.transparent = true;
+  m.depthWrite = false;
+  m.side = THREE.DoubleSide;
+  m.blending = THREE.NormalBlending;
+  m.color = new THREE.Color(P.color);
+  m.roughness = 0.25;
+  m.metalness = 0;
+  m.opacity = P.opacity;
+  m.emissive = new THREE.Color(P.emissive);
+  m.emissiveIntensity = JELLY_GLOW_BASE * P.k;
+  m.userData.bioGlow = { base: JELLY_GLOW_BASE * P.k, amp: JELLY_GLOW_AMP * P.k * 0.5, speed: JELLY_GLOW_SPEED };
+  if (P.rim > 0) {
+    const rim = P.rim.toFixed(2);
+    // fresnel：鐘緣（法線接近垂直視線）比較不透明、比較亮，正對鏡頭的鐘頂幾乎透明——
+    // 這是「透得過去的罩子」的關鍵。DoubleSide 用 abs，內外兩面都成立。
+    m.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `{
+    float jellyRim = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition)));
+    diffuseColor.a *= 0.35 + ${rim} * pow(jellyRim, 2.5);
+    outgoingLight += vec3(0.08, 0.12, 0.14) * pow(jellyRim, 3.0);
+  }
+  #include <opaque_fragment>`,
+      );
+    };
+    m.customProgramCacheKey = () => `jellyDay:${rim}`;
+  }
+  m.needsUpdate = true;
+}
+
 type MotionKind = "straight" | "school" | "drift";
 
 type Creature = {
   root: THREE.Object3D;
+  // ⑤ 最後一章只留這一隻（離鏡頭最遠的鮟鱇魚），其他的淡出，讓 CTA 成為畫面焦點。
+  finaleKeep?: boolean;
   mixer: THREE.AnimationMixer | null;
   kind: ModelName;
   isPlaceholder: boolean;
@@ -565,14 +781,43 @@ export class DiveEngine {
   // position 一起正確更新 matrixWorld。
   private sunLight: THREE.DirectionalLight;
   // round 12：游標光池（SpotLight，不投影、無可見光束幾何），瞄向游標／最後觸控點
-  // 在 FLASH_PLANE_Z 平面上的對應點，光源在鏡頭側；尚無輸入時停在潛水員附近漂移。
+  // 在 FLASH_PLANE_Z（深海漸變到 FLASH_PLANE_Z_ABYSS）平面上的對應點，光源在潛水員手上（round 21）；尚無輸入時停在潛水員附近漂移。
   // flashAim 是平滑後的目標點，flashPointerNdc 為 null 代表沒輸入。
   private flashLight: THREE.SpotLight;
+  // round 21：深海平光拿掉之後潛水員變成全黑剪影——身上掛一盞很弱、照得很近的
+  // 點光源（只照亮材質，沒有任何光束幾何，round 2 使用者拒絕過可見光柱），
+  // 只在 abyssFactor 上升時亮起，讓潛水員的裝備在全黑裡仍看得出形狀。
+  private diverLamp: THREE.PointLight;
+  // round 21：海雪（見 marineSnow.ts），30m 以下才出現。
+  private snow: MarineSnow;
+  // round 21：深淵的櫛水母（見 combJellies.ts），取代原本放在深淵的海月水母。
+  private combJellies: CombJellies;
+  // round 21：暮光帶（200~600m）的燈籠魚群（見 lanternfish.ts）。
+  private lanternfish: LanternfishSchool;
+  // round 21 第二輪：深海裡沒被照到的生物融進背景（見 abyssHide.ts），所有生物材質共用這組 uniforms。
+  private abyssHide = createAbyssHideUniforms();
+  private ahTmpColor = new THREE.Color();
+  private ahTmpVec2 = new THREE.Vector2();
+  // ⑤：最後一章 CTA 的畫面排除區（0~1 螢幕比例），null＝不排除。
+  private ctaExclusion: ScreenExclusion = null;
+  private snowFlash = { pos: new THREE.Vector3(), target: new THREE.Vector3(), angle: FLASH_ANGLE, k: 0 };
   private flashAim = new THREE.Vector3(0, -2, FLASH_PLANE_Z);
   // 潛水員頭部骨頭（真模型載入後由 findDiverHeadBone 找到並快取）與暫存向量。
   private diverHeadBone: THREE.Object3D | null = null;
   private headTmp = new THREE.Vector3();
   private flashPointerNdc: THREE.Vector2 | null = null;
+  private flashDir = new THREE.Vector3();
+  // 0＝150m 以淺（平光照常）、1＝300m 以深（全黑），每幀在 update() 算一次，
+  // updateCreatures 用它壓 rim floor、海雪用它調亮度。
+  private abyssFactor = 0;
+  // ⑤ 最後一章（約 850m 以下）0→1：生物減量、避開 CTA。
+  private finale = 0;
+  private exclFrame = 0;
+  private exclTmp = new THREE.Vector3();
+  // 視窗 → canvas 的垂直換算：canvas 比例 fy = vpTop + 視窗比例 × vpScale（updateCtaExclusion 更新）
+  private vpTop = 0;
+  private vpScale = 1;
+  private exclRect = { x0: 0, y0: 0, x1: 0, y1: 0 };
   private flashRay = new THREE.Raycaster();
   private flashTmp = new THREE.Vector3();
 
@@ -599,6 +844,8 @@ export class DiveEngine {
   // 「他在往下滑」的效果，所以這裡直接拿掉落後，只留數值平滑。
   private cameraY = 0;
   private cameraX = 0;
+  // round 20：school 群體目前的不透明度（見 schoolTextFade），groupX 那一圈算、各成員讀。
+  private schoolAlpha = new Map<ModelName, number>();
   // round 13：捲動進度平滑（臨界阻尼彈簧），見 smoothProgress()。
   private sp = 0;
   private spVel = 0;
@@ -687,6 +934,15 @@ export class DiveEngine {
     this.flashLight.castShadow = false;
     this.scene.add(this.flashLight);
     this.scene.add(this.flashLight.target);
+    this.diverLamp = new THREE.PointLight(0xdfeeff, 0, DIVER_LAMP_DISTANCE, 2);
+    this.scene.add(this.diverLamp);
+    this.snow = new MarineSnow(this.mobile ? 900 : 2400, this.renderer.getPixelRatio());
+    this.scene.add(this.snow.points);
+    this.combJellies = new CombJellies(this.mobile ? 3 : 6, UNITS_PER_M, COMB_JELLY_BOOST, this.narrowLayout);
+    this.scene.add(this.combJellies.group);
+    this.lanternfish = new LanternfishSchool(this.mobile ? 20 : 40, UNITS_PER_M, LANTERNFISH_BOOST, this.narrowLayout, this.renderer.getPixelRatio());
+    this.scene.add(this.lanternfish.group);
+    applyAbyssHide(this.lanternfish.group, this.abyssHide);
     window.addEventListener("pointermove", this.handlePointerMove, { passive: true });
     window.addEventListener("pointerdown", this.handlePointerMove, { passive: true });
 
@@ -776,6 +1032,22 @@ export class DiveEngine {
     window.addEventListener("resize", this.handleResize);
 
     this.spawnCreatures();
+    // 開發環境專用的驗收探針：回傳每隻生物目前的螢幕座標（px）跟是否可見，讓截圖腳本可以把
+    // 手電筒精準對準某隻生物、比對「照到／沒照到」（round 21：生物位置隨機又會移動，用猜的對不準）。
+    // 正式版不會掛上去。
+    if (process.env.NODE_ENV !== "production") {
+      (window as unknown as { __diveProbe?: () => unknown }).__diveProbe = () => {
+        const r = this.canvas.getBoundingClientRect();
+        const v = new THREE.Vector3();
+        return this.creatures
+          .filter((c) => c.root.visible && c.root.parent)
+          .map((c) => {
+            c.root.getWorldPosition(v).project(this.camera);
+            return { kind: c.kind, x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, z: v.z };
+          })
+          .filter((p) => p.z < 1 && p.x > 0 && p.x < r.right && p.y > 0 && p.y < r.bottom);
+      };
+    }
     // 七個模型全部壓縮後只有～2.6MB，不分批、不等待閒置或捲動進度——
     // 見 models.ts 的 ALL_MODELS 註解，分批載入省下的頻寬完全不值得
     // 「深海生物準時出現」這件事被犧牲掉。
@@ -949,8 +1221,8 @@ export class DiveEngine {
     const scene = gltf.scene;
     scene.rotation.copy(entry.rotationOffset);
     if (this.debugKind === "all") {
-      // 除錯排排站：不用正式場景那份配合攝影機景深調的 scale（各物種
-      // 刻意大小不一），改成量出每個模型目前的 bbox 最長邊，反推一個讓
+      // 除錯排排站：不用正式場景那份真實比例的 scale（bodyLengthM 換算，
+      // 各物種大小差很多），改成量出每個模型目前的 bbox 最長邊，反推一個讓
       // 大家都正規化到 DEBUG_ALL_TARGET_SIZE 的縮放值——這樣排排站時每隻
       // 生物看起來差不多大，才方便一次比較朝向。scale 先設回 1 再量
       // （rotation 已經套用，量到的是「修正朝向後」的 bbox），量完才把
@@ -970,7 +1242,7 @@ export class DiveEngine {
       const maxDim = Math.max(size.x, size.y, size.z, 1e-6);
       scene.scale.setScalar(DEBUG_ALL_TARGET_SIZE / maxDim);
     } else {
-      scene.scale.setScalar(entry.scale);
+      scene.scale.setScalar(computeModelScale(name, entry, scene, !!this.debugKind));
     }
     // 中層生物（珊瑚礁魚／鯖魚／海龜／鎚頭鯊）跟鮟鱇魚的「身體」統一用同一套
     // 通用 rim floor（見 models.ts 的 CREATURE_RIM_FLOOR）——深度越深、材質
@@ -988,6 +1260,12 @@ export class DiveEngine {
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) {
             m.userData.rimFloor = { color: new THREE.Color(rimFloor.color), max: rimFloor.max };
+            // round 20：useSkinMap 的物種（鮟鱇魚）讓 emissive 乘上皮膚貼圖，發光跟著
+            // 紋理明暗走——沒有 emissiveMap 時 emissive 是一整片平塗色，會把貼圖蓋掉。
+            if (rimFloor.useSkinMap && m.map && !m.emissiveMap) {
+              m.emissiveMap = m.map;
+              m.needsUpdate = true;
+            }
           }
         }
       });
@@ -1001,21 +1279,7 @@ export class DiveEngine {
         if (!(obj instanceof THREE.Mesh)) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
-          if (!(m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial)) continue;
-          const isBell = m.name.toLowerCase().includes("bell");
-          m.transparent = true;
-          m.depthWrite = false;
-          if (isBell) {
-            m.blending = THREE.AdditiveBlending;
-            m.opacity = 0.55;
-            m.emissive = new THREE.Color(0x8ff5ff);
-            m.emissiveIntensity = JELLY_GLOW_BASE;
-            m.userData.bioGlow = { base: JELLY_GLOW_BASE, amp: JELLY_GLOW_AMP, speed: JELLY_GLOW_SPEED };
-          } else {
-            m.opacity = 0.35;
-            m.emissive = new THREE.Color(0x6fe0ff);
-            m.emissiveIntensity = 0.3;
-          }
+          if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) styleJellyMaterial(m);
         }
       });
     }
@@ -1042,6 +1306,11 @@ export class DiveEngine {
     // 判斷,不要只認 reefMeshIndex,以後新模型有同樣問題也能直接在
     // models.ts 開關。
     if (entry.sanitizeSwim && clip) clip = sanitizeSwimClip(clip, entry.stripRotationMatch ?? []);
+    if (entry.stripNodeTracks && clip) {
+      const drop = entry.stripNodeTracks;
+      const kept = clip.tracks.filter((tr) => !drop.some((n) => tr.name.startsWith(`${n}.`)));
+      clip = new THREE.AnimationClip(clip.name, clip.duration, kept);
+    }
     const mixer = clip ? new THREE.AnimationMixer(scene) : null;
     if (mixer && clip) mixer.clipAction(clip).play();
 
@@ -1086,15 +1355,46 @@ export class DiveEngine {
         target.swim = applyProceduralSwim(instance, entry.proceduralSwim, target.phase);
       }
       old.clear();
+      // round 20 回饋（「魚的大小比例很奇怪」的另一半根因）：placeholders.ts 的替代幾何
+      // 為了「中層／深海生物太小」把整個 group 放大（鮪魚／海龜／鎚頭鯊 2.5 倍、鮟鱇魚
+      // 2 倍），真模型載入後卻直接塞進同一個 group——等於真模型的 scale 又被偷偷乘了一次
+      // 2~2.5 倍，這才是海龜比潛水員大好幾倍的原因。真模型的大小已經由 bodyLengthM 決定，
+      // 換內容時要把容器的縮放歸 1。
+      old.scale.setScalar(1);
       old.add(instance);
       target.mixer = mixer && target === this.diver ? mixer : mixer ? new THREE.AnimationMixer(instance) : null;
       if (target.mixer && clip && target !== this.diver) target.mixer.clipAction(clip).play();
       if (name === "anglerfish") this.attachAnglerfishLure(instance);
+      if (name === "jellyfish" && target !== this.diver) this.uprightJelly(target, instance);
+      // round 20：水母的發光要跟「自己」的收縮同步（見 updateCreatures 的 drift 分支），
+      // cloneSkeleton 共用材質的話 12 隻會一起閃——每隻複製一份（userData 直接共用參照，
+      // 理由同 swim.ts：clone 會把 Color 之類的 userData 做 JSON 深拷貝變樣）。
+      // 鮟鱇魚也要各自一份：桌機車道左端的淡入淡出是每隻各自的 opacity（anglerEdgeFade）。
+      if ((name === "jellyfish" || name === "anglerfish") && target !== this.diver) {
+        instance.traverse((o) => {
+          if (o instanceof THREE.Sprite) {
+            o.material = o.material.clone();
+            return;
+          }
+          if (!(o instanceof THREE.Mesh)) return;
+          const own = (m: THREE.Material) => {
+            const mm = m.clone();
+            mm.userData = m.userData;
+            // Material.clone() 不會帶上 onBeforeCompile／customProgramCacheKey（fresnel 邊緣光）。
+            mm.onBeforeCompile = m.onBeforeCompile;
+            mm.customProgramCacheKey = m.customProgramCacheKey;
+            return mm;
+          };
+          o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material);
+        });
+      }
       target.isPlaceholder = false;
       if (target !== this.diver) {
         const tagged = collectTaggedMaterials(instance);
         target.rimMaterials = tagged.rimFloor;
         target.bioGlowMaterials = tagged.bioGlow;
+        // 水母（淺水、半透明）不需要；其他生物在深海沒被照到時融進背景
+        if (name !== "jellyfish") applyAbyssHide(instance, this.abyssHide);
       }
     }
     // 潛水員的實際材質（上面迴圈換掉的 mesh）到這裡才真的接上 this.diver.root
@@ -1113,13 +1413,158 @@ export class DiveEngine {
    * ——跟 placeholders.ts 的 buildAnglerfishPlaceholder() 同一個設計語言（固定很亮、
    * 自體發光的小球，不掛額外光源）。舊模型（Abby_Holzworth1）有 Esca7_07 骨頭時仍走舊路徑。
    */
+  /**
+   * round 20 第二輪：讓水母鐘頂朝正上方、繞自己的中軸轉。拿掉 Pos_204 的翻滾 track 之後
+   * （見 models.ts stripNodeTracks），模型落回的綁定姿態本身就斜了約 40°，鐘心也不在原點
+   * ——直接量：鐘體網格蒙皮後的頂點做 PCA，最「薄」的那個主軸就是鐘的中軸，再用「口腕
+   * 中心在鐘體中心的哪一側」決定正負（口腕垂在下面）。算出的旋轉＋置中套在 instance 上，
+   * c.root 的漂浮／傾斜／自轉就都是繞著真正的鐘軸。同一個模型只量一次。
+   */
+  private jellyUpright: { q: THREE.Quaternion; center: THREE.Vector3 } | null = null;
+  private uprightJelly(c: Creature, instance: THREE.Object3D) {
+    if (!this.jellyUpright) {
+      c.mixer?.update(0);
+      instance.quaternion.identity();
+      instance.position.set(0, 0, 0);
+      c.root.updateMatrixWorld(true);
+      const toRoot = new THREE.Matrix4().copy(c.root.matrixWorld).invert();
+      const bell: THREE.Vector3[] = [];
+      const arms: THREE.Vector3[] = [];
+      instance.traverse((o) => {
+        if (!(o instanceof THREE.SkinnedMesh)) return;
+        const n = (o.material as THREE.Material).name.toLowerCase();
+        const bucket = n.includes("palettematerial001") ? bell : n.includes("palettematerial003") || n.includes("palettematerial004") ? arms : null;
+        if (!bucket) return;
+        const pos = o.geometry.getAttribute("position");
+        for (let i = 0; i < pos.count; i++) {
+          bucket.push(o.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(o.matrixWorld).applyMatrix4(toRoot));
+        }
+      });
+      if (bell.length < 10) return;
+      const centroid = (pts: THREE.Vector3[]) => pts.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(pts.length);
+      const bc = centroid(bell);
+      let axis = smallestPrincipalAxis(bell, bc);
+      if (arms.length && axis.dot(bc.clone().sub(centroid(arms))) < 0) axis = axis.negate();
+      const q = new THREE.Quaternion().setFromUnitVectors(axis, UP);
+      this.jellyUpright = { q, center: bc };
+    }
+    const { q, center } = this.jellyUpright;
+    instance.quaternion.copy(q);
+    instance.position.copy(center).applyQuaternion(q).negate();
+  }
+
+  /** 鮟鱇魚在桌機車道左端（文字欄旁）1.2 單位內淡出；fromLeft＝離車道左端的距離。 */
+  /** ⑤ 每 6 幀量一次標了 data-dive-exclude 的 DOM 元素，合併成一個螢幕比例（0~1）的矩形。
+      只在最後一章（finale > 0）才啟用，其他章節不影響生物。 */
+  private updateCtaExclusion() {
+    if (this.finale <= 0.001) {
+      this.ctaExclusion = null;
+      return;
+    }
+    if (this.exclFrame++ % 6 === 0) {
+      const els = document.querySelectorAll<HTMLElement>("[data-dive-exclude]");
+      const cr = this.canvas.getBoundingClientRect();
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      els.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return;
+        x0 = Math.min(x0, r.left);
+        y0 = Math.min(y0, r.top);
+        x1 = Math.max(x1, r.right);
+        y1 = Math.max(y1, r.bottom);
+      });
+      if (!Number.isFinite(x0) || cr.width === 0) {
+        this.ctaExclusion = null;
+        return;
+      }
+      this.exclRect.x0 = (x0 - cr.left) / cr.width;
+      this.exclRect.y0 = (y0 - cr.top) / cr.height;
+      this.exclRect.x1 = (x1 - cr.left) / cr.width;
+      this.exclRect.y1 = (y1 - cr.top) / cr.height;
+      this.vpTop = -cr.top / cr.height;
+      this.vpScale = (window.innerHeight || cr.height) / cr.height;
+    }
+    this.ctaExclusion = this.exclRect;
+  }
+
+  private anglerEdgeFade(c: Creature, fromLeft: number) {
+    const edge = this.narrowLayout ? 1 : THREE.MathUtils.smoothstep(fromLeft, 0, 1.2);
+    // ⑤ 最後一章：只留 finaleKeep 那一隻，其他慢慢淡出
+    let alpha = edge * (c.finaleKeep ? 1 : 1 - this.finale);
+    // ⑤ 留下的那隻在最後一章慢慢游到固定的遠處位置（桌機視窗右上、手機 CTA 下方右側），
+    // 結尾一定看得到一點誘餌光，不靠隨機位置碰運氣（手機的位置避開 CTA 排除區＋邊距）。
+    if (c.finaleKeep && this.finale > 0) {
+      const dist = 6 - c.laneZ;
+      const w = this.visibleWidthAt(dist);
+      const h = this.visibleHeightAt(dist);
+      // 位置用「視窗比例」定義再換成 canvas 比例：捲到底時頁尾會把舞台往上推（手機推得更多），
+      // 直接用 canvas 比例會整個偏上。先移動、後面才判斷 CTA 排除區（順序反了會用舊位置判斷）。
+      const fx = this.narrowLayout ? 0.75 : 0.88;
+      const fy = this.vpTop + (this.narrowLayout ? 0.6 : 0.2) * this.vpScale;
+      const k = this.finale * this.finale * (3 - 2 * this.finale);
+      const p = c.root.position;
+      p.x = THREE.MathUtils.lerp(p.x, this.cameraX + (fx - 0.5) * w, k);
+      p.y = THREE.MathUtils.lerp(p.y, this.cameraY + (0.5 - fy) * h, k);
+      c.root.visible = true;
+    }
+    // ⑤ 留下的那隻也不能壓在標題／CTA 上（手機版文字置中、滿版，最容易撞到）：
+    // 投影到螢幕，進入排除區（上下多留 10%）就淡出
+    const ex = this.ctaExclusion;
+    if (ex && alpha > 0.01) {
+      const p = this.exclTmp.copy(c.root.position).project(this.camera);
+      const sx = (p.x + 1) / 2;
+      const sy = (1 - p.y) / 2;
+      const inX = THREE.MathUtils.smoothstep(sx, ex.x0 - 0.08, ex.x0) * (1 - THREE.MathUtils.smoothstep(sx, ex.x1, ex.x1 + 0.08));
+      const inY = THREE.MathUtils.smoothstep(sy, ex.y0 - 0.14, ex.y0 - 0.04) * (1 - THREE.MathUtils.smoothstep(sy, ex.y1 + 0.04, ex.y1 + 0.14));
+      alpha *= 1 - this.finale * inX * inY;
+    }
+
+    c.root.visible = c.root.visible && alpha > 0.01;
+    c.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (m.userData.baseOpacity === undefined) m.userData.baseOpacity = m.opacity;
+        const want = alpha < 0.999 || m.userData.baseOpacity < 1;
+        if (m.transparent !== want) {
+          m.transparent = want;
+          m.needsUpdate = true;
+        }
+        m.opacity = m.userData.baseOpacity * alpha;
+      }
+    });
+  }
+
+  private lureHaloTexture: THREE.Texture | null = null;
+  /** 誘餌光暈用的徑向漸層貼圖（中心亮、往外淡出），所有鮟鱇魚共用一張。 */
+  private getLureHaloTexture(): THREE.Texture {
+    if (this.lureHaloTexture) return this.lureHaloTexture;
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d")!;
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.25, "rgba(255,255,255,0.55)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    this.lureHaloTexture = new THREE.CanvasTexture(canvas);
+    return this.lureHaloTexture;
+  }
+
   private attachAnglerfishLure(instance: THREE.Object3D) {
     instance.updateMatrixWorld(true);
     const lure = new THREE.Mesh(
       new THREE.SphereGeometry(1, 8, 8),
       new THREE.MeshStandardMaterial({ color: 0xbfffe0, emissive: 0x6dffb8, emissiveIntensity: 2.2, roughness: 0.4 }),
     );
-    const desiredWorldRadius = 0.07;
+    // 誘餌是生物發光，深海隱身（abyssHide.ts）不能把它混掉
+    (lure.material as THREE.Material).userData.noAbyssHide = true;
+    // round 20：0.07 是給舊版 3.5 單位長的鮟鱇魚調的；現在的魚約 1.2 單位，誘餌球半徑取
+    // 約體長的 3%，外面再套一圈加法混合的光暈 sprite（見下面），在全黑的深淵裡才「亮得起來」。
+    const desiredWorldRadius = 0.035;
     const bone = instance.getObjectByName("Esca7_07");
     let host: THREE.Object3D | null = bone ?? null;
     if (bone) {
@@ -1150,11 +1595,25 @@ export class DiveEngine {
       lure.position.copy(bestLocal);
     }
     if (!host) return;
-    // host 節點本身已被模型內部縮放跟 entry.scale 層層縮小，球體半徑要除掉累積縮放，
+    // host 節點本身已被模型內部縮放跟 bodyLengthM 換算出的 scale 層層縮小，球體半徑要除掉累積縮放，
     // 世界空間看起來才是固定大小。
     const worldScale = new THREE.Vector3();
     host.getWorldScale(worldScale);
     lure.scale.setScalar(desiredWorldRadius / Math.max(worldScale.x, 1e-6));
+    // 光暈：球體本身只是一顆亮點，真的誘餌發光會在水裡暈開一圈。sprite 掛在 lure 底下，
+    // 本地縮放 7 倍 ≈ 世界半徑 0.25；depthWrite:false 避免擋住後面的東西。
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.getLureHaloTexture(),
+        color: 0x7dffc4,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    halo.scale.setScalar(7);
+    lure.add(halo);
     host.add(lure);
   }
 
@@ -1162,7 +1621,7 @@ export class DiveEngine {
       中心——直接讀幾何的原始（未蒙皮）position attribute,不透過
       SkinnedMesh.getVertexPosition()／applyBoneTransform()。試過蒙皮版本,
       量出來的位移大了兩個數量級（bindMatrix 只在 .bind() 當下設一次、
-      不會跟著之後的 scene.scale.setScalar(entry.scale) 更新,但
+      不會跟著之後的 scene.scale.setScalar(...) 更新,但
       bindMatrixInverse 會在每次 updateMatrixWorld() 自動跟最新的
       matrixWorld 同步——兩者對不起來,算出來的世界座標整個跑掉)。原始
       position 本來就是蒙皮的「bind pose」基準,這條魚現在的骨架姿態（見
@@ -1170,7 +1629,7 @@ export class DiveEngine {
       bind pose,用原始頂點夠準,也完全不用管 bindMatrix 這個坑。量出來的點
       還要再乘一次 mesh.matrix——這個 mesh 節點自己相對 instance 還有一層
       本地縮放（reef-school.glb 原始匯出的單位換算,約 0.00063 倍,量過才
-      知道),不是只有 instance 本身的 entry.scale 這一層。 */
+      知道),不是只有 instance 本身的 scale 這一層。 */
   private computeReefRecenterOffset(mesh: THREE.SkinnedMesh, vertices: number[]): THREE.Vector3 {
     const posAttr = mesh.geometry.getAttribute("position");
     const box = new THREE.Box3();
@@ -1236,12 +1695,17 @@ export class DiveEngine {
     // （桌機 18~24 條、混合種類）——桌機三種各 7 條＝21 條,手機三種各 4
     // 條＝12 條。
     // round 17：reefYellow 換成寫實的 barramundi（CC0 靜態模型＋程序化擺尾）。
+    // round 20：體型改成真實比例（models.ts bodyLengthM）——11~18 cm 的礁魚放在舊車道
+    // （-10~-4，離鏡頭 10~16）只剩幾個像素。車道改成 -1~3.5（離鏡頭 2.5~7）：小魚本來
+    // 就是「近的才看得到」，潛水員在 z≈1，有的魚在牠前面、有的在後面。游速也跟著體型
+    // 降下來（舊的 0.35~0.6 單位／秒對 0.1 單位長的魚是每秒 5 個體長，像在逃命）；數量
+    // 小幅加到 9／5，小魚多一點才讀得出是礁區。
     const REEF_KINDS: ModelName[] = ["clownfish", "butterflyfish", "barramundi"];
-    const reefCountPerKind = this.mobile ? 4 : 7;
+    const reefCountPerKind = this.mobile ? 5 : 9;
     for (const kind of REEF_KINDS) {
-      const reef = this.spawnInRange(kind, "straight", REEF_RANGE, reefCountPerKind, [-10, -4]);
+      const reef = this.spawnInRange(kind, "straight", REEF_RANGE, reefCountPerKind, [-1, 3.5]);
       for (const c of reef) {
-        c.glideSpeed = 0.35 + Math.random() * 0.25;
+        c.glideSpeed = kind === "barramundi" ? 0.2 + Math.random() * 0.12 : 0.1 + Math.random() * 0.1;
       }
     }
 
@@ -1250,8 +1714,10 @@ export class DiveEngine {
     // 同一個群體 Y 座標（見 update() 裡的 recycleGroupY），個體只在隊形裡
     // 有一個固定的小偏移。回饋：魚群要「明顯變大」，桌機 25~40 條、手機
     // 減半，車道拉近到 -1~-8。
-    const mackerelCount = this.mobile ? 12 : 24; // round 19：鯖魚換成黃鰭鮪（體型較大、面數較高），群數減少
-    const mackerel = this.spawnInRange("tuna", "school", SCHOOL_RANGE, mackerelCount, [-8, -1]);
+    // round 20 回饋：24 條巨大鮪魚排成一面牆——改成 10／6 條、隊形收緊（見下面
+    // formationOffset），單隻體型也改回真實的 1.6 m。
+    const mackerelCount = this.mobile ? 6 : 10;
+    const mackerel = this.spawnInRange("tuna", "school", SCHOOL_RANGE, mackerelCount, [-3.5, -1.5]);
     const mackerelDir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
     const mackerelSpeed = 0.5 + Math.random() * 0.2;
     this.groupX.set("tuna", { x: 0, dir: mackerelDir, speed: mackerelSpeed, initialized: false });
@@ -1261,10 +1727,11 @@ export class DiveEngine {
       // 之後要重算一次朝向,不然朝向會停在剛剛那個被覆寫掉的隨機方向上。
       c.dir = mackerelDir; // 只給 setFixedTravelOrientation 算朝向用，位移本身讀 this.groupX
       this.setFixedTravelOrientation(c);
-      // 隊形偏移：一個扁平、比畫面寬的橢圓分布,不是擠成一小球。
+      // 隊形偏移：扁平橢圓、魚與魚之間約 1~2 個體長（真的鮪魚群是鬆散但同向的
+      // 一團）。round 20 以前是 ±6／±3 的大橢圓，配上放大的魚就變成一面牆。
       const a = Math.random() * Math.PI * 2;
-      const r = Math.random();
-      c.formationOffset.set(Math.cos(a) * r * 6, (Math.random() - 0.5) * 1.6, Math.sin(a) * r * 3);
+      const r = Math.sqrt(Math.random());
+      c.formationOffset.set(Math.cos(a) * r * SCHOOL_FORMATION_HALF_X, (Math.random() - 0.5) * 0.9, Math.sin(a) * r * 1.0);
     }
 
     // round 11 回饋：海龜在 35m+ 出現不寫實——改放到淺水 TURTLE_RANGE
@@ -1272,18 +1739,26 @@ export class DiveEngine {
     // 真的鎚頭鯊活動深度）自己一種,數量補到桌機 3／手機 2 彌補海龜搬走。
     // laneWidth 用 spawnInRange 算好的預設值（依各自 laneZ 反推的可視寬度），
     // 不用再手動寫 26／30 這種固定數字。
-    const turtle = this.spawnInRange("turtle", "straight", TURTLE_RANGE, this.mobile ? 1 : 2, [-8, -1]);
+    // round 20：大型動物的車道上限 ≤ 潛水員所在的 z≈1，不會比潛水員更貼近鏡頭
+    // （舊版 -1 + 錯誤的 scale 讓海龜佔掉半個畫面）。
+    const turtle = this.spawnInRange("turtle", "straight", TURTLE_RANGE, this.mobile ? 1 : 2, [-3, 0.5]);
     for (const c of turtle) {
       // round 11：海龜是慢速滑行的生物,不是衝刺——降到 0.3~0.4。
       c.glideSpeed = 0.3 + Math.random() * 0.1;
     }
-    const hammerhead = this.spawnInRange("hammerhead", "straight", DROP_RANGE, this.mobile ? 2 : 3, [-8, -1]);
+    const hammerhead = this.spawnInRange("hammerhead", "straight", DROP_RANGE, this.mobile ? 2 : 3, [-6, 0]);
     for (const c of hammerhead) {
       c.glideSpeed = 0.35 + Math.random() * 0.15;
     }
     // 深海兩種是使用者點名的主角，範圍限制在真正的深淵（見 ANGLER_RANGE／
     // JELLY_RANGE 的說明）,數量給足才會在整段深潛過程持續有東西經過。
-    const angler = this.spawnInRange("anglerfish", "straight", ANGLER_RANGE, this.mobile ? 3 : 5, [-7, -1]);
+    // round 20：0.6 m 的鮟鱇魚（0.36 單位）放在 -7 太遠，拉到潛水員附近 -2.5~0.8，
+    // 剛好落在潛水員手電筒照得到的距離。
+    // round 20 第二輪：體長改成 1.0 m × 深淵放大（1.2 單位），車道再收到 -1.5~0.8（離鏡頭
+    // 5.2~7.5，潛水員在 5）——桌機畫面上約 140~210 px，仍然不會比潛水員更貼近鏡頭。
+    const angler = this.spawnInRange("anglerfish", "straight", ANGLER_RANGE, this.mobile ? 3 : 4, [-1.5, 0.8]);
+    // ⑤ 最後一章只留離鏡頭最遠的那一隻（遠處一點誘餌光），其他淡出。
+    if (angler.length) angler.reduce((a, b) => (b.laneZ < a.laneZ ? b : a)).finaleKeep = true;
     for (const c of angler) {
       // round 11：鮟鱇魚是伏擊型掠食者,真實行為是「幾乎不動、原地等」,
       // 不是巡游——glideSpeed 降到接近 0,只留一點漂移感。放慢不影響
@@ -1305,17 +1780,34 @@ export class DiveEngine {
         c.laneWidth = visW + 2;
         c.laneCenterX = 0;
       } else {
-        c.laneWidth = (visW * 2) / 3 + 2;
-        c.laneCenterX = visW / 6;
+        // round 20 第二輪：魚放大到 1.2 單位之後，舊的「右側 2/3」（左緣在畫面 33%）會讓
+        // 半條魚壓在文字欄上（文字最右到約 44%）。車道左端改在畫面 47% 再加半個體長，右端
+        // 在畫面外；左端那段由 anglerEdgeFade() 淡入淡出，換邊不會在觀眾眼前憑空跳出來。
+        const leftX = (ANGLER_LANE_LEFT_FRAC - 0.5) * visW + 0.7;
+        const rightX = visW / 2 + 1.5;
+        c.laneWidth = rightX - leftX;
+        c.laneCenterX = (leftX + rightX) / 2;
       }
     }
     // 水母沒有明確的前進方向，維持原地垂直漂浮＋小幅度搖擺（drift，見
     // updateCreatures 的說明——round 8 拿掉了舊版的環繞路徑)。
-    const jellyCount = this.mobile ? 7 : 13;
-    const jelly = this.spawnInRange("jellyfish", "drift", JELLY_RANGE, jellyCount, [-7, -1]);
+    // round 20 回饋：「水母游的方法很奇怪」——舊版每隻水母的 x 都只有 sway（以 0 為中心
+    // 的小擺動），全部疊成畫面正中間的一直排。現在每隻在建立時抽一個自己的 posX，
+    // 分散在可視寬度內（桌機跟鮟鱇魚一樣只用右側 2/3，不疊到左邊文字欄）。35 cm 的
+    // 鐘部＝0.21 單位，車道拉近到 -2~2.5（離鏡頭 3.5~8）才看得出是水母。
+    // round 20 第二輪：鐘體放大 2 倍之後 12 隻會擠成一團，降到 8／5。
+    // round 21：搬回淺水後只放幾隻（桌機 4／手機 2），跟礁魚同場不搶戲。
+    const jellyCount = this.mobile ? 2 : 4;
+    const jelly = this.spawnInRange("jellyfish", "drift", JELLY_RANGE, jellyCount, [-1.5, 3]);
     for (const c of jelly) {
-      c.radius = 0.6 + Math.random() * 0.8;
-      c.speed = 0.3 + Math.random() * 0.3;
+      c.radius = 0.15 + Math.random() * 0.2; // 左右搖擺幅度（單位）
+      c.speed = 0.8 + Math.random() * 0.5; // 收縮脈動角速度（rad/s）：週期約 5~8 秒
+      // 桌機用畫面寬度 48%~96% 這一段（標題字最右到約 44%，鮟鱇魚那種「右側 2/3」左緣在
+      // 33%，水母會漂到標題上），再扣掉搖擺幅度 c.radius，左右晃也不會晃進文字欄。
+      const visW = this.visibleWidthAt(6 - c.laneZ);
+      const usable = this.narrowLayout ? visW * 0.9 : Math.max(visW * 0.48 - 2 * c.radius, 0.2);
+      c.laneCenterX = this.narrowLayout ? 0 : visW * 0.22;
+      c.posX = (Math.random() - 0.5) * usable;
     }
   }
 
@@ -1473,7 +1965,7 @@ export class DiveEngine {
   }
 
   /** 游標光池：目標點平滑追游標（桌機滑鼠／最後一次觸控點）在 FLASH_PLANE_Z 平面
-      上的對應點；光源放在鏡頭到目標點連線上、離目標點 FLASH_STANDOFF 處。
+      上的對應點；光源放在鏡頭到目標點連線上（round 21 起改為潛水員手上，見下方）。
       還沒有任何輸入時，光池停在潛水員附近緩慢漂移。強度隨 darkness 淡入。 */
   private updateFlashlight(t: number, dt: number, darkness: number, diverX: number, diverY: number, diverZ: number) {
     const k = THREE.MathUtils.clamp((darkness - FLASH_DARK_START) / (FLASH_DARK_END - FLASH_DARK_START), 0, 1);
@@ -1485,16 +1977,29 @@ export class DiveEngine {
     if (this.flashPointerNdc) {
       this.flashRay.setFromCamera(this.flashPointerNdc, this.camera);
       const r = this.flashRay.ray;
-      const s = r.direction.z !== 0 ? (FLASH_PLANE_Z - r.origin.z) / r.direction.z : 0;
+      // round 21：深海生物（鮟鱇魚、櫛水母、燈籠魚）大多在 z≈0~1，瞄準平面跟著 abyssFactor 從 -4 拉到
+      // FLASH_PLANE_Z_ABYSS，不然從潛水員手上射向 z=-4 的光束跟游標底下的生物有視差，照不到。
+      const planeZ = THREE.MathUtils.lerp(FLASH_PLANE_Z, FLASH_PLANE_Z_ABYSS, this.abyssFactor);
+      const s = r.direction.z !== 0 ? (planeZ - r.origin.z) / r.direction.z : 0;
       goal.copy(r.origin).addScaledVector(r.direction, Math.max(0, s));
     } else {
       goal.set(diverX + Math.sin(t * 0.35) * 1.2, diverY + Math.sin(t * 0.23) * 0.8, diverZ);
     }
     this.flashAim.lerp(goal, 1 - Math.exp(-dt / FLASH_AIM_TAU));
-    this.flashLight.target.position.copy(this.flashAim);
-    // 光源 = 目標點朝鏡頭方向退 FLASH_STANDOFF（位置也隨平滑後的目標點移動）。
-    this.flashTmp.copy(this.camera.position).sub(this.flashAim).normalize();
-    this.flashLight.position.copy(this.flashAim).addScaledVector(this.flashTmp, FLASH_STANDOFF);
+    // round 21：光源從「鏡頭側、目標點前方 FLASH_STANDOFF」改成「潛水員手上」——深海平光拿掉之後，
+    // 游標移到潛水員身上時，鏡頭側的光源會把黑色防寒衣照成一片白。真的手電筒在潛水員手上，
+    // 他自己不在光錐裡；光池照樣跟著游標走。目標點離潛水員太近（游標指著他本人）時，沿著
+    // 潛水員→目標的方向推到至少 FLASH_MIN_REACH 外，避免方向退化。
+    this.flashTmp.set(diverX, diverY, diverZ);
+    this.flashDir.copy(this.flashAim).sub(this.flashTmp);
+    let reach = this.flashDir.length();
+    // 只有游標幾乎就指在潛水員本人身上時方向才會退化，這時改成往前（-z）照
+    if (reach < 0.3) {
+      this.flashDir.set(0, 0, -1);
+      reach = 0;
+    } else this.flashDir.divideScalar(reach);
+    this.flashLight.target.position.copy(this.flashTmp).addScaledVector(this.flashDir, Math.max(reach, FLASH_MIN_REACH));
+    this.flashLight.position.copy(this.flashTmp).addScaledVector(this.flashDir, 0.35);
   }
 
   start() {
@@ -1797,8 +2302,14 @@ export class DiveEngine {
     // 淺水上限從 0.9/0.8 提高到 1.0/1.2（使用者要求「亮一點,魚的顏色要
     // 跳出來」),深海那端的下限（0.4／0.32）完全沒動——「保留既有的深海
     // 地板／輪廓光／發光邏輯」。
-    this.ambient.intensity = Math.max(0.4, 1.0 - depthFrac * 0.6);
-    this.hemi.intensity = Math.max(0.32, 1.2 - depthFrac * 0.88);
+    // round 21 回饋「深海像水族箱」：上面那組下限（0.4／0.32）讓 1000m 的生物
+    // 仍被均勻照亮。真的深海全黑，只看得到手電筒照到的東西跟生物自己的光——
+    // ABYSS_LIGHT_START~END 公尺之間把平光整段淡到 ABYSS_FLAT_LIGHT（接近 0），
+    // 潛水員靠 fresnel 輪廓光、生物靠手電筒（updateFlashlight）跟自體發光被看見。
+    const abyss = smoothstep((depthM - ABYSS_LIGHT_START_M) / (ABYSS_LIGHT_END_M - ABYSS_LIGHT_START_M));
+    this.abyssFactor = abyss;
+    this.ambient.intensity = THREE.MathUtils.lerp(Math.max(0.4, 1.0 - depthFrac * 0.6), ABYSS_FLAT_LIGHT, abyss);
+    this.hemi.intensity = THREE.MathUtils.lerp(Math.max(0.32, 1.2 - depthFrac * 0.88), ABYSS_FLAT_LIGHT, abyss);
     // 天空色改用「暖白偏青」當淺水基準（使用者原話：warm-white cyan），
     // 隨 depthFrac 往深海的漸層中間色過渡,不是固定不變。
     this.hemi.color.set(0xeafffb).lerp(gradMid, depthFrac);
@@ -1813,6 +2324,32 @@ export class DiveEngine {
     this.sunLight.position.set(this.cameraX, this.cameraY + 20, 10);
     this.sunLight.target.position.set(this.cameraX, this.cameraY - 4, 0);
     this.updateFlashlight(t, dt, depthFrac, diverX, diverY, diverZ);
+    // 潛水燈放在潛水員胸前、略朝鏡頭，照亮他自己跟身邊一兩個身長內的東西。
+    this.diverLamp.intensity = DIVER_LAMP_INTENSITY * abyss;
+    this.diverLamp.visible = abyss > 0.001;
+    this.diverLamp.position.set(diverX + 0.15, diverY + 0.35, diverZ + 0.9);
+    // 海雪：鏡頭往下沉，粒子在畫面上就往上飄；手電筒光錐內的粒子會亮起來。
+    this.snowFlash.pos.copy(this.flashLight.position);
+    this.snowFlash.target.copy(this.flashLight.target.position);
+    this.snowFlash.k = this.flashLight.visible ? this.flashLight.intensity / FLASH_MAX_INTENSITY : 0;
+    this.snow.update(t, this.camera, depthM, Math.abs(velocity), this.snowFlash);
+    // 深海隱身的背景色：跟海面模組畫的 waterBg 用同一組上下兩色（sRGB）跟同一條公式
+    {
+      const ah = this.abyssHide;
+      ah.uAhHide.value = abyss;
+      ah.uAhTopS.value.copy(this.ahTmpColor.copy(gradTop).convertLinearToSRGB());
+      ah.uAhBotS.value.copy(this.ahTmpColor.copy(gradBottom).convertLinearToSRGB());
+      ah.uAhCamRot.value.setFromMatrix4(this.camera.matrixWorld);
+      ah.uAhTanHalf.value = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+      ah.uAhAspect.value = this.camera.aspect;
+      ah.uAhViewport.value.copy(this.renderer.getDrawingBufferSize(this.ahTmpVec2));
+    }
+    // ⑤ 最後一章：850m 起生物減量，並避開標題／CTA 的螢幕範圍
+    this.finale = smoothstep((depthM - FINALE_START_M) / (FINALE_END_M - FINALE_START_M));
+    this.updateCtaExclusion();
+    this.snow.setExclusion(this.ctaExclusion, this.finale);
+    this.combJellies.update(t, this.camera, depthM, this.snowFlash, this.ctaExclusion, this.finale, this.vpTop, this.vpScale);
+    this.lanternfish.update(t, dt, this.camera, depthM);
 
     // ---- 海面：推進 FFT、更新水線與天空 uniforms（要在鏡頭矩陣算好之後） ----
     if (oceanOn) {
@@ -2091,6 +2628,25 @@ export class DiveEngine {
     return this.visibleWidthAt(6 - representativeZ) / 2 + 2;
   }
 
+  /** round 20：魚群的車道。半寬多留 1.5 單位，隊形（±2.4）整群離開畫面才換邊。
+      不用鮟鱇魚的 laneCenterX（只走右側 2/3）：那個做法車道左端落在畫面中間，
+      整群魚會在觀眾眼前憑空跳到另一邊；桌機改用 schoolTextFade() 淡出。 */
+  private schoolLane(): { half: number; centerX: number } {
+    return { half: this.groupLaneHalfWidth(MACKEREL_Z) + 1.5, centerX: 0 };
+  }
+
+  /** round 20 回饋：鮪魚群蓋在左邊文字欄上。桌機版文字欄右緣約在畫面 45% 處——
+      魚群左緣一碰到這條線就開始淡出、整群在文字欄上方時完全透明，換邊也發生在
+      看不見的時候；往右游時則從文字欄右緣淡入。窄螢幕文字置中、背景本來就壓暗，
+      不淡出。回傳 0~1 的不透明度。 */
+  private schoolTextFade(groupX: number): number {
+    if (this.narrowLayout) return 1;
+    const visW = this.visibleWidthAt(6 - MACKEREL_Z);
+    const boundaryX = this.cameraX + (2 * SCHOOL_TEXT_COLUMN_RIGHT_FRAC - 1) * (visW / 2);
+    const left = groupX - SCHOOL_FORMATION_HALF_X;
+    return THREE.MathUtils.smoothstep(left, boundaryX - 0.5, boundaryX + 2);
+  }
+
   private updateCreatures(
     t: number,
     dt: number,
@@ -2108,7 +2664,7 @@ export class DiveEngine {
     for (const [kind, g] of this.groupX) {
       const rep = this.creatures.find((c) => c.kind === kind);
       const active = !!rep && progress >= rep.bandMin && progress <= rep.bandMax;
-      const half = this.groupLaneHalfWidth(MACKEREL_Z);
+      const half = this.schoolLane().half;
       if (!active) {
         g.initialized = false;
         continue;
@@ -2120,6 +2676,23 @@ export class DiveEngine {
         g.x += g.dir * g.speed * dt;
         if (g.x > half) g.x -= half * 2;
         else if (g.x < -half) g.x += half * 2;
+      }
+      // 整群共用一份材質（cloneSkeleton 不複製材質），淡出只要改一次。
+      if (rep && !rep.isPlaceholder) {
+        const alpha = this.schoolTextFade(g.x + this.schoolLane().centerX);
+        rep.root.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of mats) {
+            const wantTransparent = alpha < 0.999;
+            if (m.transparent !== wantTransparent) {
+              m.transparent = wantTransparent;
+              m.needsUpdate = true;
+            }
+            m.opacity = alpha;
+          }
+        });
+        this.schoolAlpha.set(kind, alpha);
       }
     }
 
@@ -2169,6 +2742,7 @@ export class DiveEngine {
           const zOff = Math.sin(t * c.zFreq + c.phase * 1.7) * zAmp;
           const vz = Math.cos(t * c.zFreq + c.phase * 1.7) * zAmp * c.zFreq;
           c.root.position.set(c.posX + c.laneCenterX, c.posY + bob, c.laneZ + zOff);
+          if (c.kind === "anglerfish" && !c.isPlaceholder) this.anglerEdgeFade(c, c.posX + half);
 
           // 目標朝向 = 固定朝向（quatTarget，含 travelYaw）之上疊世界軸旋轉：
           //   偏航 δ（繞 Y）與俯仰 φ（繞 Z，乘 dir 讓左右游的魚抬頭方向一致）
@@ -2207,9 +2781,10 @@ export class DiveEngine {
             c.root.visible = false;
             break;
           }
-          c.root.visible = true;
+          // 淡到幾乎透明時直接不畫（見 schoolTextFade），省得透明物件的排序問題。
+          c.root.visible = (this.schoolAlpha.get(c.kind) ?? 1) > 0.01;
           const g = this.groupX.get(c.kind);
-          const gx = g ? g.x : 0;
+          const gx = (g ? g.x : 0) + this.schoolLane().centerX;
           const bob = Math.sin(t * 0.4 + c.phase) * 0.15;
           // round 12：隊形偏移加上各自相位的小幅漂移，成員不再同步移動。
           c.root.position.set(
@@ -2232,10 +2807,25 @@ export class DiveEngine {
           // 「搖擺幅度基準」跟「脈動角速度」,不是繞圈半徑／角速度。
           this.recyclePosY(c, active, viewHalf, RECYCLE_MARGIN, refY, dt, cameraSpeed);
           if (!active) break;
-          const sway = Math.sin(t * c.speed * 0.3 + c.phase) * (c.radius * 0.4);
-          const bob = Math.sin(t * c.speed + c.phase) * 0.6;
-          c.root.position.set(sway, c.posY + bob, c.laneZ);
-          c.root.rotation.y = Math.sin(t * 0.15 + c.phase) * 0.3;
+          // round 20：真的海月水母是「收縮—滑行」：鐘部一收縮就往上竄一小段，放鬆時
+          // 減速、慢慢下沉一點，不是勻速上下 bob。速度 = 收縮推力（只在 sin>0 那半個
+          // 週期、平方讓推力集中在收縮中段）− 一點點下沉；posY 直接累加，離開視野一樣交
+          // 給 recyclePosY 回收。x 用自己的 posX＋laneCenterX，搖擺只是小幅疊加。
+          const pulse = Math.sin(t * c.speed + c.phase);
+          const thrust = pulse > 0 ? pulse * pulse : 0;
+          c.posY += (0.16 * thrust - 0.03) * dt;
+          const sway = Math.sin(t * 0.21 + c.phase * 1.3) * c.radius;
+          c.root.position.set(c.laneCenterX + c.posX + sway, c.posY, c.laneZ);
+          // 鐘頂朝上、緩慢自轉，總傾斜 ≤ 約 15°。round 20 第二輪回饋：水母在鏡頭下方時是
+          // 「從上往下」看，扁圓鐘體被看成一顆藥丸——依牠相對鏡頭的仰角，把鐘頂往遠離鏡頭的
+          // 方向推一點（最多 0.2 rad），看到的就是側面／略從下方，鐘體跟下面垂的口腕才看得出來。
+          const below = Math.atan2(this.cameraY - c.posY, 6 - c.laneZ);
+          const lean = -THREE.MathUtils.clamp(below * 0.8, -0.18, 0.18);
+          c.root.rotation.set(
+            lean + Math.sin(t * 0.17 + c.phase) * 0.05,
+            t * 0.05 + c.phase,
+            Math.cos(t * 0.21 + c.phase * 1.3) * 0.06,
+          );
           break;
         }
       }
@@ -2250,7 +2840,8 @@ export class DiveEngine {
         for (const m of c.rimMaterials) {
           const floor = m.userData.rimFloor as RimFloorTag;
           m.emissive.copy(floor.color);
-          m.emissiveIntensity = floor.max * depthFrac;
+          // round 21：深海（abyssFactor→1）幾乎拿掉這層底光，交給手電筒照亮。
+          m.emissiveIntensity = floor.max * depthFrac * (1 - this.abyssFactor * ABYSS_RIM_CUT);
         }
       }
       // 生物發光脈動（目前只有水母鐘部，見 JELLY_GLOW_*）：用這隻生物自己
@@ -2258,7 +2849,10 @@ export class DiveEngine {
       if (c.bioGlowMaterials.length) {
         for (const m of c.bioGlowMaterials) {
           const glow = m.userData.bioGlow as BioGlowTag;
-          m.emissiveIntensity = glow.base + Math.sin(t * glow.speed + c.phase) * glow.amp;
+          // 水母用自己的收縮角速度 c.speed（跟 drift 分支的推力同一個 sin），亮的瞬間就是
+          // 往上竄的瞬間。
+          const w = c.kind === "jellyfish" ? c.speed : glow.speed;
+          m.emissiveIntensity = glow.base + Math.sin(t * w + c.phase) * glow.amp;
         }
       }
 
